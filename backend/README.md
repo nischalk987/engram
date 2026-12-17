@@ -1,18 +1,14 @@
 # ENGRAM Backend
 
-The backend contains the ENGRAM memory engine and API.
+The backend contains ENGRAM's deterministic, dependency-light memory engines.
 
-## Encoding Engine v1
-
-The first component is a deterministic text-to-bipolar-vector encoder.
-See [Encoding Engine documentation](../docs/encoding-engine.md).
+## Unified Memory Pipeline
+Use `MemorySystem` to normalize and encode text, perform associative recall,
+and explicitly forget stored memories. See
+[Unified Memory Pipeline documentation](../docs/unified-memory-pipeline.md).
 
 ## Run tests
-
 From this directory:
-
 ```bash
 python -m unittest discover -s tests -v
 ```
-
-The Encoding Engine currently has no third-party dependencies.
