@@ -21,7 +21,7 @@ class ForgettingEngine:
 
     def __init__(self, pattern_size: int) -> None:
         try:
-            self.association = AssociationEngine(pattern_size)
+            self._association = AssociationEngine(pattern_size)
         except (TypeError, ValueError) as exc:
             raise ForgettingError("pattern_size must be a positive integer") from exc
         self.pattern_size = pattern_size
@@ -44,7 +44,7 @@ class ForgettingEngine:
         """Store and learn one memory; return its unique, increasing ID."""
         values = self._validate_pattern(pattern)
         memory_id = self._next_memory_id
-        self.association.learn(values)
+        self._association.learn(values)
         self._memories[memory_id] = values
         self._next_memory_id += 1
         return memory_id
@@ -56,10 +56,20 @@ class ForgettingEngine:
         if memory_id not in self._memories:
             raise ForgettingError(f"unknown memory_id: {memory_id}")
 
-        del self._memories[memory_id]
-        self.association.reset()
-        for pattern in self._memories.values():
-            self.association.learn(pattern)
+        remaining = {
+            stored_id: pattern
+            for stored_id, pattern in self._memories.items()
+            if stored_id != memory_id
+        }
+
+        # Build the replacement before changing live state. This keeps the
+        # ledger and weights consistent even if rebuilding unexpectedly fails.
+        rebuilt = AssociationEngine(self.pattern_size)
+        for pattern in remaining.values():
+            rebuilt.learn(pattern)
+
+        self._memories = remaining
+        self._association = rebuilt
 
     @property
     def memory_count(self) -> int:
@@ -68,8 +78,16 @@ class ForgettingEngine:
 
     def get_memories(self) -> list[tuple[int, tuple[int, ...]]]:
         """Return immutable memory IDs and pattern copies in insertion order."""
-        return [(memory_id, tuple(pattern)) for memory_id, pattern in self._memories.items()]
+        return [
+            (memory_id, tuple(pattern))
+            for memory_id, pattern in self._memories.items()
+        ]
 
     def get_weights(self) -> list[list[float]]:
         """Return a defensive copy of the current association matrix."""
-        return self.association.get_weights()
+        return self._association.get_weights()
+
+    @property
+    def association_pattern_count(self) -> int:
+        """Return how many tracked patterns contributed to the current matrix."""
+        return self._association.pattern_count
