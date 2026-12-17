@@ -52,7 +52,7 @@ class EvaluationEngine:
                 raise EvaluationError(f"all patterns in {name} must have the same length")
             values: list[int] = []
             for bit_index, value in enumerate(pattern):
-                if isinstance(value, bool) or value not in (-1, 1):
+                if isinstance(value, bool) or not isinstance(value, int) or value not in (-1, 1):
                     raise EvaluationError(
                         f"{name}[{pattern_index}][{bit_index}] must be either -1 or +1"
                     )
