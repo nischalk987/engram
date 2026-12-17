@@ -1,1 +1,0 @@
-# ENGRAM backend application package.

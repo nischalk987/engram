@@ -60,6 +60,8 @@ class MemorySystem:
         self, query_pattern: Sequence[int], *, max_iterations: int = 20
     ) -> MemoryRetrievalResult:
         """Run associative recall from a caller-supplied bipolar pattern."""
+        if self.memory_count == 0:
+            raise MemorySystemError("cannot retrieve before storing a memory")
         try:
             retrieval = RetrievalEngine(self._forgetting.get_weights()).retrieve(
                 query_pattern, max_iterations=max_iterations
