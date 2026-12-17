@@ -1,1 +1,5 @@
-# Core ENGRAM memory engines: encoding, association, retrieval, consolidation, forgetting, and evaluation.
+"""Core ENGRAM memory engines."""
+
+from .encoding import EncodingError, encode_text, normalize_text
+
+__all__ = ["EncodingError", "encode_text", "normalize_text"]
