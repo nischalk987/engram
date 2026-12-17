@@ -10,15 +10,18 @@ class ForgettingEngineTests(unittest.TestCase):
         second = engine.remember([-1, 1, 1])
         self.assertEqual((first, second), (1, 2))
         self.assertEqual(engine.memory_count, 2)
-        self.assertEqual(engine.association.pattern_count, 2)
+        self.assertEqual(engine.association_pattern_count, 2)
 
     def test_forgetting_one_memory_rebuilds_weights(self):
         engine = ForgettingEngine(pattern_size=3)
         first = engine.remember([1, 1, 1])
         engine.remember([1, -1, 1])
         engine.forget(first)
-        self.assertEqual(engine.get_weights(), [[0.0, -1.0, 1.0], [-1.0, 0.0, -1.0], [1.0, -1.0, 0.0]])
-        self.assertEqual(engine.association.pattern_count, 1)
+        self.assertEqual(
+            engine.get_weights(),
+            [[0.0, -1.0, 1.0], [-1.0, 0.0, -1.0], [1.0, -1.0, 0.0]],
+        )
+        self.assertEqual(engine.association_pattern_count, 1)
 
     def test_duplicate_patterns_are_individually_removable(self):
         engine = ForgettingEngine(pattern_size=2)
