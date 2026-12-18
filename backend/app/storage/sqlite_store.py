@@ -13,13 +13,9 @@ class SQLiteStoreError(RuntimeError):
 
 
 class SQLiteMemoryStore:
-    """Persist an ordered memory ledger in a local SQLite database.
+    """Persist an ordered memory ledger in a local SQLite database."""
 
-    The connection may be used by FastAPI's lifespan and synchronous endpoint
-    worker threads. A re-entrant lock serializes access to the shared connection.
-    """
-
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, database_path: str | Path) -> None:
         if database_path is None:
@@ -28,16 +24,12 @@ class SQLiteMemoryStore:
         self._connection = None
         self._lock = threading.RLock()
         try:
-            # FastAPI may execute sync endpoints in worker threads different
-            # from the thread that created the app's lifespan resources.
-            self._connection = sqlite3.connect(
-                self.database_path, check_same_thread=False
-            )
+            self._connection = sqlite3.connect(self.database_path, check_same_thread=False)
             self._connection.execute("PRAGMA foreign_keys = ON")
             version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, self.SCHEMA_VERSION):
+            if version not in (0, 1, self.SCHEMA_VERSION):
                 raise SQLiteStoreError(
-                    f"unsupported database schema version {version}; expected {self.SCHEMA_VERSION}"
+                    f"unsupported database schema version {version}; expected 0, 1, or {self.SCHEMA_VERSION}"
                 )
             with self._connection:
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS memories (
@@ -46,6 +38,11 @@ class SQLiteMemoryStore:
                     pattern_json TEXT NOT NULL,
                     created_order INTEGER NOT NULL UNIQUE CHECK(created_order > 0)
                 )""")
+                columns = {row[1] for row in self._connection.execute("PRAGMA table_info(memories)")}
+                if "metadata_json" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'")
+                if "tags_json" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS metadata (
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 )""")
@@ -66,7 +63,7 @@ class SQLiteMemoryStore:
                 raise
             raise SQLiteStoreError(f"could not initialize SQLite storage: {exc}") from exc
 
-    def load(self) -> tuple[int | None, int, list[tuple[int, str, tuple[int, ...]]]]:
+    def load(self):
         with self._lock:
             try:
                 row = self._connection.execute(
@@ -82,32 +79,25 @@ class SQLiteMemoryStore:
                     raise SQLiteStoreError("database next_memory_id metadata is missing")
                 next_memory_id = int(next_id_row[0])
                 rows = self._connection.execute(
-                    "SELECT memory_id,text,pattern_json FROM memories ORDER BY created_order"
+                    "SELECT memory_id,text,pattern_json,metadata_json,tags_json FROM memories ORDER BY created_order"
                 ).fetchall()
                 records = []
-                for memory_id, text, encoded in rows:
+                for memory_id, text, encoded, metadata_json, tags_json in rows:
                     pattern = json.loads(encoded)
-                    if not isinstance(pattern, list) or any(
-                        type(x) is not int or x not in (-1, 1) for x in pattern
-                    ):
-                        raise SQLiteStoreError(
-                            f"invalid bipolar pattern for memory {memory_id}"
-                        )
-                    records.append((int(memory_id), text, tuple(pattern)))
+                    metadata = json.loads(metadata_json or "{}")
+                    tags = json.loads(tags_json or "[]")
+                    if not isinstance(pattern, list) or any(type(x) is not int or x not in (-1, 1) for x in pattern):
+                        raise SQLiteStoreError(f"invalid bipolar pattern for memory {memory_id}")
+                    if not isinstance(metadata, dict) or not isinstance(tags, list):
+                        raise SQLiteStoreError(f"invalid metadata or tags for memory {memory_id}")
+                    records.append((int(memory_id), text, tuple(pattern), metadata, tuple(tags)))
                 if next_memory_id <= max((record[0] for record in records), default=0):
-                    raise SQLiteStoreError(
-                        "next_memory_id must be greater than every stored memory ID"
-                    )
+                    raise SQLiteStoreError("next_memory_id must be greater than every stored memory ID")
                 return vector_size, next_memory_id, records
             except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
-    def save_state(
-        self,
-        vector_size: int,
-        next_memory_id: int,
-        records: Iterable[tuple[int, str, tuple[int, ...]]],
-    ) -> None:
+    def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple]) -> None:
         snapshot = list(records)
         with self._lock:
             try:
@@ -117,23 +107,19 @@ class SQLiteMemoryStore:
                     ).fetchone()
                     current = row[0] if row else ""
                     if current and int(current) != vector_size:
-                        raise SQLiteStoreError(
-                            f"database vector_size is {current}, not {vector_size}"
-                        )
-                    self._connection.execute(
-                        "UPDATE metadata SET value=? WHERE key='vector_size'",
-                        (str(vector_size),),
-                    )
-                    self._connection.execute(
-                        "UPDATE metadata SET value=? WHERE key='next_memory_id'",
-                        (str(next_memory_id),),
-                    )
+                        raise SQLiteStoreError(f"database vector_size is {current}, not {vector_size}")
+                    self._connection.execute("UPDATE metadata SET value=? WHERE key='vector_size'", (str(vector_size),))
+                    self._connection.execute("UPDATE metadata SET value=? WHERE key='next_memory_id'", (str(next_memory_id),))
                     self._connection.execute("DELETE FROM memories")
                     self._connection.executemany(
-                        "INSERT INTO memories(memory_id,text,pattern_json,created_order) VALUES(?,?,?,?)",
+                        """INSERT INTO memories
+                        (memory_id,text,pattern_json,created_order,metadata_json,tags_json)
+                        VALUES(?,?,?,?,?,?)""",
                         [
-                            (mid, text, json.dumps(list(pattern)), order)
-                            for order, (mid, text, pattern) in enumerate(snapshot, 1)
+                            (mid, text, json.dumps(list(pattern)), order,
+                             json.dumps(metadata, ensure_ascii=False, allow_nan=False),
+                             json.dumps(list(tags), ensure_ascii=False))
+                            for order, (mid, text, pattern, metadata, tags) in enumerate(snapshot, 1)
                         ],
                     )
             except (sqlite3.Error, ValueError, TypeError) as exc:
