@@ -8,7 +8,7 @@ encoding, association, retrieval, forgetting, or persistence logic.
 From `backend/`:
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-api.txt
 uvicorn app.api.main:app --reload
 ```
 
