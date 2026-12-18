@@ -13,7 +13,7 @@ and explicitly forget stored memories. See
 From `backend/`:
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-api.txt
 uvicorn app.api.main:app --reload
 ```
 
