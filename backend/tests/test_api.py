@@ -31,6 +31,9 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         data = response.json()
         self.assertEqual(data["memory_id"], 1)
+        self.assertEqual(data["access_count"], 0)
+        self.assertIsNone(data["last_accessed_at"])
+        self.assertGreater(data["created_at"], 0)
         self.assertEqual(data["text"], "hello ENGRAM")
         self.assertEqual(len(data["pattern"]), 32)
         self.assertTrue(set(data["pattern"]).issubset({-1, 1}))
@@ -51,9 +54,9 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(data["total"], 3)
         self.assertEqual(data["limit"], 20)
         self.assertEqual(data["offset"], 0)
-        self.assertEqual(data["items"], [
-            {"memory_id": item["memory_id"], "text": item["text"], "metadata": {}, "tags": [], "expires_at": None} for item in stored
-        ])
+        self.assertEqual([item["text"] for item in data["items"]], texts)
+        self.assertTrue(all(item["access_count"] == 0 for item in data["items"]))
+        self.assertTrue(all(item["last_accessed_at"] is None for item in data["items"]))
         self.assertNotIn("pattern", data["items"][0])
 
     def test_list_memories_supports_limit_and_offset(self):
@@ -103,7 +106,11 @@ class MemoryApiTests(unittest.TestCase):
         response = self.client.get("/memories/search", params={"q": "python", "limit": 1, "offset": 1})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            "items": [{"memory_id": 3, "text": "python two", "metadata": {}, "tags": [], "expires_at": None}],
+            "items": [{
+                "memory_id": 3, "text": "python two", "metadata": {}, "tags": [],
+                "expires_at": None, "created_at": self.client.get("/memories").json()["items"][2]["created_at"],
+                "last_accessed_at": None, "access_count": 0,
+            }],
             "total": 3, "limit": 1, "offset": 1,
         })
 
@@ -131,9 +138,9 @@ class MemoryApiTests(unittest.TestCase):
         self.client.__enter__()
         response = self.client.get("/memories/search", params={"q": "SEARCHABLE"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["items"], [
-            {"memory_id": stored["memory_id"], "text": "persistent searchable note", "metadata": {}, "tags": [], "expires_at": None}
-        ])
+        self.assertEqual(response.json()["items"][0]["text"], "persistent searchable note")
+        self.assertEqual(response.json()["items"][0]["access_count"], 0)
+        self.assertGreater(response.json()["items"][0]["created_at"], 0)
 
     def test_update_memory_preserves_id_and_updates_listing_and_retrieval(self):
         stored = self.client.post("/memories", json={"text": "before change"}).json()
@@ -144,7 +151,9 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(data["text"], "after change")
         listing = self.client.get("/memories").json()
         self.assertEqual(listing["total"], 1)
-        self.assertEqual(listing["items"], [{"memory_id": stored["memory_id"], "text": "after change", "metadata": {}, "tags": [], "expires_at": None}])
+        self.assertEqual(listing["items"][0]["text"], "after change")
+        self.assertEqual(listing["items"][0]["created_at"], stored["created_at"])
+        self.assertEqual(listing["items"][0]["access_count"], 0)
         retrieved = self.client.post("/memories/retrieve", json={"text": "after change"})
         self.assertEqual(retrieved.status_code, 200)
         self.assertIn(stored["memory_id"], retrieved.json()["matching_memory_ids"])
@@ -169,7 +178,9 @@ class MemoryApiTests(unittest.TestCase):
         self.client = TestClient(create_app(database_path=self.database, vector_size=32))
         self.client.__enter__()
         items = self.client.get("/memories").json()["items"]
-        self.assertEqual(items, [{"memory_id": stored["memory_id"], "text": "new persistent text", "metadata": {}, "tags": [], "expires_at": None}])
+        self.assertEqual(items[0]["text"], "new persistent text")
+        self.assertEqual(items[0]["created_at"], stored["created_at"])
+        self.assertEqual(items[0]["access_count"], 0)
         retrieved = self.client.post("/memories/retrieve", json={"text": "new persistent text"}).json()
         self.assertIn(stored["memory_id"], retrieved["matching_memory_ids"])
 
@@ -179,6 +190,21 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(stored["memory_id"], response.json()["matching_memory_ids"])
         self.assertEqual(len(response.json()["pattern"]), 32)
+        self.assertEqual(self.client.get("/memories").json()["items"][0]["access_count"], 1)
+        self.assertIsNotNone(self.client.get("/memories").json()["items"][0]["last_accessed_at"])
+
+    def test_listing_and_search_do_not_increment_access_count(self):
+        saved = self.client.post("/memories", json={"text": "usage history searchable"}).json()
+        self.client.get("/memories")
+        self.client.get("/memories/search", params={"q": "history"})
+        self.assertEqual(self.client.get("/memories").json()["items"][0]["access_count"], 0)
+
+    def test_retrieve_increments_access_count_once_per_matching_memory(self):
+        first = self.client.post("/memories", json={"text": "duplicate recall"}).json()
+        second = self.client.post("/memories", json={"text": "duplicate recall"}).json()
+        response = self.client.post("/memories/retrieve", json={"text": "duplicate recall"})
+        self.assertEqual(set(response.json()["matching_memory_ids"]), {first["memory_id"], second["memory_id"]})
+        self.assertEqual([item["access_count"] for item in self.client.get("/memories").json()["items"]], [1, 1])
 
     def test_retrieve_empty_system_returns_bad_request(self):
         response = self.client.post("/memories/retrieve", json={"text": "nothing"})

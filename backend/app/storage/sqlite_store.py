@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -15,7 +16,7 @@ class SQLiteStoreError(RuntimeError):
 class SQLiteMemoryStore:
     """Persist an ordered memory ledger in a local SQLite database."""
 
-    SCHEMA_VERSION = 3
+    SCHEMA_VERSION = 4
 
     def __init__(self, database_path: str | Path) -> None:
         if database_path is None:
@@ -27,9 +28,9 @@ class SQLiteMemoryStore:
             self._connection = sqlite3.connect(self.database_path, check_same_thread=False)
             self._connection.execute("PRAGMA foreign_keys = ON")
             version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, self.SCHEMA_VERSION):
+            if version not in (0, 1, 2, 3, self.SCHEMA_VERSION):
                 raise SQLiteStoreError(
-                    f"unsupported database schema version {version}; expected 0, 1, 2, or {self.SCHEMA_VERSION}"
+                    f"unsupported database schema version {version}; expected 0, 1, 2, 3, or {self.SCHEMA_VERSION}"
                 )
             with self._connection:
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS memories (
@@ -45,6 +46,15 @@ class SQLiteMemoryStore:
                     self._connection.execute("ALTER TABLE memories ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
                 if "expires_at" not in columns:
                     self._connection.execute("ALTER TABLE memories ADD COLUMN expires_at REAL")
+                if "created_at" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN created_at REAL")
+                if "last_accessed_at" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN last_accessed_at REAL")
+                if "access_count" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
+                self._connection.execute(
+                    "UPDATE memories SET created_at=? WHERE created_at IS NULL", (time.time(),)
+                )
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS metadata (
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 )""")
@@ -81,10 +91,10 @@ class SQLiteMemoryStore:
                     raise SQLiteStoreError("database next_memory_id metadata is missing")
                 next_memory_id = int(next_id_row[0])
                 rows = self._connection.execute(
-                    "SELECT memory_id,text,pattern_json,metadata_json,tags_json,expires_at FROM memories ORDER BY created_order"
+                    "SELECT memory_id,text,pattern_json,metadata_json,tags_json,expires_at,created_at,last_accessed_at,access_count FROM memories ORDER BY created_order"
                 ).fetchall()
                 records = []
-                for memory_id, text, encoded, metadata_json, tags_json, expires_at in rows:
+                for memory_id, text, encoded, metadata_json, tags_json, expires_at, created_at, last_accessed_at, access_count in rows:
                     pattern = json.loads(encoded)
                     metadata = json.loads(metadata_json or "{}")
                     tags = json.loads(tags_json or "[]")
@@ -92,7 +102,7 @@ class SQLiteMemoryStore:
                         raise SQLiteStoreError(f"invalid bipolar pattern for memory {memory_id}")
                     if not isinstance(metadata, dict) or not isinstance(tags, list):
                         raise SQLiteStoreError(f"invalid metadata or tags for memory {memory_id}")
-                    records.append((int(memory_id), text, tuple(pattern), metadata, tuple(tags), expires_at))
+                    records.append((int(memory_id), text, tuple(pattern), metadata, tuple(tags), expires_at, created_at, last_accessed_at, access_count))
                 if next_memory_id <= max((record[0] for record in records), default=0):
                     raise SQLiteStoreError("next_memory_id must be greater than every stored memory ID")
                 return vector_size, next_memory_id, records
@@ -100,10 +110,13 @@ class SQLiteMemoryStore:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
     def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple]) -> None:
-        snapshot = [
-            (*record, None) if len(record) == 5 else record
-            for record in records
-        ]
+        snapshot = []
+        for record in records:
+            if len(record) == 5:
+                record = (*record, None)
+            if len(record) == 6:
+                record = (*record, time.time(), None, 0)
+            snapshot.append(record)
         with self._lock:
             try:
                 with self._connection:
@@ -118,13 +131,13 @@ class SQLiteMemoryStore:
                     self._connection.execute("DELETE FROM memories")
                     self._connection.executemany(
                         """INSERT INTO memories
-                        (memory_id,text,pattern_json,created_order,metadata_json,tags_json,expires_at)
-                        VALUES(?,?,?,?,?,?,?)""",
+                        (memory_id,text,pattern_json,created_order,metadata_json,tags_json,expires_at,created_at,last_accessed_at,access_count)
+                        VALUES(?,?,?,?,?,?,?,?,?,?)""",
                         [
                             (mid, text, json.dumps(list(pattern)), order,
                              json.dumps(metadata, ensure_ascii=False, allow_nan=False),
-                             json.dumps(list(tags), ensure_ascii=False), expires_at)
-                            for order, (mid, text, pattern, metadata, tags, expires_at) in enumerate(snapshot, 1)
+                             json.dumps(list(tags), ensure_ascii=False), expires_at, created_at, last_accessed_at, access_count)
+                            for order, (mid, text, pattern, metadata, tags, expires_at, created_at, last_accessed_at, access_count) in enumerate(snapshot, 1)
                         ],
                     )
             except (sqlite3.Error, ValueError, TypeError) as exc:

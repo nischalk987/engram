@@ -29,7 +29,7 @@ The parent directory is created automatically. API docs:
 - `GET /memories?limit=20&offset=0&tag=project`: list memories; optional exact tag filter.
 - `GET /memories/search?q=project&limit=20&offset=0&tag=project`: case-insensitive text substring search with optional tag filter.
 - `PUT /memories/{memory_id}`: update text and optionally replace metadata and/or tags.
-- `POST /memories/retrieve`: associative recall.
+- `POST /memories/retrieve`: associative recall; each matching memory returned increments `access_count` and updates `last_accessed_at`.
 - `DELETE /memories/{memory_id}`: forget a memory.
 
 Metadata must be a JSON object containing JSON-compatible values. Tags are
