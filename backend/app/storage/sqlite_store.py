@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -29,7 +30,7 @@ class SQLiteMemoryStore:
             version = self._connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, 3, self.SCHEMA_VERSION):
                 raise SQLiteStoreError(
-                    f"unsupported database schema version {version}; expected 0, 1, 2, or {self.SCHEMA_VERSION}"
+                    f"unsupported database schema version {version}; expected 0, 1, 2, 3, or {self.SCHEMA_VERSION}"
                 )
             with self._connection:
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS memories (
@@ -45,6 +46,15 @@ class SQLiteMemoryStore:
                     self._connection.execute("ALTER TABLE memories ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
                 if "expires_at" not in columns:
                     self._connection.execute("ALTER TABLE memories ADD COLUMN expires_at REAL")
+                if "created_at" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN created_at REAL")
+                if "last_accessed_at" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN last_accessed_at REAL")
+                if "access_count" not in columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
+                self._connection.execute(
+                    "UPDATE memories SET created_at=? WHERE created_at IS NULL", (time.time(),)
+                )
                 if "created_at" not in columns:
                     self._connection.execute("ALTER TABLE memories ADD COLUMN created_at REAL")
                 if "last_accessed_at" not in columns:
