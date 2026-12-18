@@ -99,7 +99,9 @@ class MemorySystem:
         if self._store is not None:
             try:
                 self._store.save_state(self.vector_size, self._forgetting._next_memory_id, self._records())
-            except SQLiteStoreError as exc:
+            except Exception as exc:
+                # Keep MemorySystem's public error contract even when the
+                # storage adapter fails unexpectedly (for example, disk I/O).
                 raise MemorySystemError(str(exc)) from exc
 
     def store(self, text: str) -> StoredMemory:
