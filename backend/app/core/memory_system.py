@@ -46,9 +46,9 @@ class MemorySystem:
         self._store: SQLiteMemoryStore | None = None
         try:
             self._store = SQLiteMemoryStore(database_path) if database_path is not None else None
-            persisted_size, records = (None, [])
+            persisted_size, next_memory_id, records = (None, 1, [])
             if self._store is not None:
-                persisted_size, records = self._store.load()
+                persisted_size, next_memory_id, records = self._store.load()
             if persisted_size is not None and persisted_size != vector_size:
                 raise MemorySystemError(
                     f"database vector_size is {persisted_size}, not {vector_size}"
@@ -56,7 +56,7 @@ class MemorySystem:
             self.vector_size = vector_size
             self._forgetting = ForgettingEngine(vector_size)
             self._texts: dict[int, str] = {}
-            self._restore_records(records)
+            self._restore_records(records, next_memory_id)
             if self._store is not None and persisted_size is None:
                 self._persist()
         except (SQLiteStoreError, ForgettingError) as exc:
@@ -68,7 +68,7 @@ class MemorySystem:
                 self._store.close()
             raise
 
-    def _restore_records(self, records):
+    def _restore_records(self, records, next_memory_id=None):
         """Validate and restore stable IDs, including gaps left by forgetting."""
         previous_id = 0
         for memory_id, text, pattern in records:
@@ -84,7 +84,10 @@ class MemorySystem:
             self._forgetting._memories[memory_id] = tuple(pattern)
             self._texts[memory_id] = text
             previous_id = memory_id
-        self._forgetting._next_memory_id = previous_id + 1
+        restored_next_id = previous_id + 1 if next_memory_id is None else next_memory_id
+        if isinstance(restored_next_id, bool) or not isinstance(restored_next_id, int) or restored_next_id <= previous_id:
+            raise MemorySystemError("next_memory_id must be greater than every stored memory ID")
+        self._forgetting._next_memory_id = restored_next_id
 
     def _records(self):
         return [
@@ -95,7 +98,7 @@ class MemorySystem:
     def _persist(self) -> None:
         if self._store is not None:
             try:
-                self._store.save_state(self.vector_size, self._records())
+                self._store.save_state(self.vector_size, self._forgetting._next_memory_id, self._records())
             except SQLiteStoreError as exc:
                 raise MemorySystemError(str(exc)) from exc
 
@@ -148,6 +151,7 @@ class MemorySystem:
     def forget(self, memory_id: int) -> None:
         """Delete one memory and persist the rebuilt association state."""
         before = self._records()
+        before_next_id = self._forgetting._next_memory_id
         try:
             self._forgetting.forget(memory_id)
         except ForgettingError as exc:
@@ -159,7 +163,7 @@ class MemorySystem:
             # Restore prior ledger, weights, and next ID after a failed write.
             self._forgetting = ForgettingEngine(self.vector_size)
             self._texts = {}
-            self._restore_records(before)
+            self._restore_records(before, before_next_id)
             raise
 
     def get_memory(self, memory_id: int) -> StoredMemory:
