@@ -1,0 +1,102 @@
+"""FastAPI application exposing ENGRAM's persistent MemorySystem."""
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
+
+from app.core import MemorySystem, MemorySystemError
+
+from .schemas import (
+    ForgetMemoryResponse,
+    HealthResponse,
+    MemoryResponse,
+    RetrieveMemoryRequest,
+    RetrieveMemoryResponse,
+    StoreMemoryRequest,
+)
+
+
+def _default_database_path() -> Path:
+    return Path(os.getenv("ENGRAM_DATABASE_PATH", "data/engram.sqlite3")).expanduser()
+
+
+def create_app(
+    *,
+    database_path: str | Path | None = None,
+    vector_size: int | None = None,
+) -> FastAPI:
+    """Create an API app; tests may inject an isolated SQLite database."""
+    resolved_path = Path(database_path).expanduser() if database_path is not None else _default_database_path()
+    resolved_vector_size = vector_size if vector_size is not None else int(os.getenv("ENGRAM_VECTOR_SIZE", "256"))
+    if isinstance(resolved_vector_size, bool) or resolved_vector_size <= 0:
+        raise ValueError("vector_size must be a positive integer")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        resolved_path.parent.mkdir(parents=True, exist_ok=True)
+        memory = MemorySystem(vector_size=resolved_vector_size, database_path=resolved_path)
+        app.state.memory_system = memory
+        try:
+            yield
+        finally:
+            memory.close()
+
+    app = FastAPI(
+        title="ENGRAM API",
+        description="HTTP interface for ENGRAM's persistent associative memory system.",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    def get_memory_system(request: Request) -> MemorySystem:
+        memory = getattr(request.app.state, "memory_system", None)
+        if memory is None:
+            raise HTTPException(status_code=503, detail="memory system is not initialized")
+        return memory
+
+    MemoryDependency = Annotated[MemorySystem, Depends(get_memory_system)]
+
+    @app.exception_handler(MemorySystemError)
+    async def memory_system_error_handler(request: Request, exc: MemorySystemError):
+        message = str(exc)
+        code = status.HTTP_404_NOT_FOUND if message.startswith("unknown memory_id:") else status.HTTP_400_BAD_REQUEST
+        return JSONResponse(status_code=code, content={"detail": message})
+
+    @app.get("/health", response_model=HealthResponse, tags=["system"])
+    def health(memory: MemoryDependency) -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            memory_count=memory.memory_count,
+            vector_size=memory.vector_size,
+            storage="sqlite",
+        )
+
+    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"])
+    def store_memory(payload: StoreMemoryRequest, memory: MemoryDependency) -> MemoryResponse:
+        stored = memory.store(payload.text)
+        return MemoryResponse(memory_id=stored.memory_id, text=stored.text, pattern=list(stored.pattern))
+
+    @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
+    def retrieve_memory(payload: RetrieveMemoryRequest, memory: MemoryDependency) -> RetrieveMemoryResponse:
+        result = memory.retrieve_text(payload.text, max_iterations=payload.max_iterations)
+        return RetrieveMemoryResponse(
+            pattern=list(result.retrieval.pattern),
+            matching_memory_ids=list(result.matching_memory_ids),
+            iterations=result.retrieval.iterations,
+            converged=result.retrieval.converged,
+        )
+
+    @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"])
+    def forget_memory(memory_id: int, memory: MemoryDependency) -> ForgetMemoryResponse:
+        memory.forget(memory_id)
+        return ForgetMemoryResponse(memory_id=memory_id, forgotten=True)
+
+    return app
+
+
+app = create_app()
