@@ -63,6 +63,31 @@ class SQLitePersistenceTests(unittest.TestCase):
             second.get_memory(removed.memory_id)
         second.close()
 
+    def test_updated_memory_text_and_weights_survive_reopen(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        initial = first.store("before update")
+        second_record = first.store("another memory")
+        updated = first.update(initial.memory_id, "after update")
+        expected_weights = first.get_weights()
+        first.close()
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        self.assertEqual(second.get_memory(initial.memory_id), updated)
+        self.assertEqual(second.get_memory(second_record.memory_id), second_record)
+        self.assertEqual(second.get_weights(), expected_weights)
+        self.assertEqual([item.memory_id for item in second.list_memories()], [initial.memory_id, second_record.memory_id])
+        second.close()
+
+    def test_failed_update_write_restores_memory_and_weights(self):
+        memory = MemorySystem(vector_size=8, database_path=self.database)
+        record = memory.store("keep this")
+        before_weights = memory.get_weights()
+        with patch.object(memory._store, "save_state", side_effect=RuntimeError("disk full")):
+            with self.assertRaises(MemorySystemError):
+                memory.update(record.memory_id, "must not commit")
+        self.assertEqual(memory.get_memory(record.memory_id), record)
+        self.assertEqual(memory.get_weights(), before_weights)
+        memory.close()
+
     def test_vector_size_mismatch_is_rejected(self):
         with MemorySystem(vector_size=12, database_path=self.database) as memory:
             memory.store("one")
