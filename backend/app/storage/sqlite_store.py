@@ -29,7 +29,7 @@ class SQLiteMemoryStore:
             version = self._connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, self.SCHEMA_VERSION):
                 raise SQLiteStoreError(
-                    f"unsupported database schema version {version}; expected 0, 1, or {self.SCHEMA_VERSION}"
+                    f"unsupported database schema version {version}; expected 0, 1, 2, or {self.SCHEMA_VERSION}"
                 )
             with self._connection:
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS memories (
