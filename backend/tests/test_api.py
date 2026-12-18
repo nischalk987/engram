@@ -44,23 +44,16 @@ class MemoryApiTests(unittest.TestCase):
 
     def test_list_memories_uses_default_pagination_and_insertion_order(self):
         texts = ["first memory", "second memory", "third memory"]
-        stored = [
-            self.client.post("/memories", json={"text": text}).json()
-            for text in texts
-        ]
+        stored = [self.client.post("/memories", json={"text": text}).json() for text in texts]
         response = self.client.get("/memories")
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["total"], 3)
         self.assertEqual(data["limit"], 20)
         self.assertEqual(data["offset"], 0)
-        self.assertEqual(
-            data["items"],
-            [
-                {"memory_id": item["memory_id"], "text": item["text"]}
-                for item in stored
-            ],
-        )
+        self.assertEqual(data["items"], [
+            {"memory_id": item["memory_id"], "text": item["text"]} for item in stored
+        ])
         self.assertNotIn("pattern", data["items"][0])
 
     def test_list_memories_supports_limit_and_offset(self):
@@ -72,33 +65,75 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(data["total"], 4)
         self.assertEqual(data["limit"], 2)
         self.assertEqual(data["offset"], 1)
-        self.assertEqual(
-            [item["text"] for item in data["items"]],
-            ["second", "third"],
-        )
+        self.assertEqual([item["text"] for item in data["items"]], ["second", "third"])
 
     def test_list_memories_offset_beyond_end_returns_empty_items(self):
         self.client.post("/memories", json={"text": "only memory"})
         response = self.client.get("/memories", params={"limit": 5, "offset": 20})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {
-            "items": [], "total": 1, "limit": 5, "offset": 20
-        })
+        self.assertEqual(response.json(), {"items": [], "total": 1, "limit": 5, "offset": 20})
 
     def test_list_memories_validates_query_parameters(self):
-        for params in (
-            {"limit": 0},
-            {"limit": 101},
-            {"limit": -1},
-            {"offset": -1},
-            {"limit": "not-a-number"},
-            {"offset": "not-a-number"},
-        ):
+        for params in ({"limit": 0}, {"limit": 101}, {"limit": -1}, {"offset": -1},
+                       {"limit": "not-a-number"}, {"offset": "not-a-number"}):
             with self.subTest(params=params):
-                self.assertEqual(
-                    self.client.get("/memories", params=params).status_code,
-                    422,
-                )
+                self.assertEqual(self.client.get("/memories", params=params).status_code, 422)
+
+    def test_search_returns_case_insensitive_substring_matches_in_insertion_order(self):
+        self.client.post("/memories", json={"text": "Python programming"})
+        self.client.post("/memories", json={"text": "network protocols"})
+        self.client.post("/memories", json={"text": "PYTHON exercises"})
+        response = self.client.get("/memories/search", params={"q": "python"})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["total"], 2)
+        self.assertEqual([item["text"] for item in data["items"]],
+                         ["Python programming", "PYTHON exercises"])
+        self.assertNotIn("pattern", data["items"][0])
+
+    def test_search_returns_empty_result_when_nothing_matches(self):
+        self.client.post("/memories", json={"text": "database systems"})
+        response = self.client.get("/memories/search", params={"q": "compiler"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"items": [], "total": 0, "limit": 20, "offset": 0})
+
+    def test_search_applies_pagination_after_filtering(self):
+        for text in ("python one", "java", "python two", "python three", "rust"):
+            self.client.post("/memories", json={"text": text})
+        response = self.client.get("/memories/search", params={"q": "python", "limit": 1, "offset": 1})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "items": [{"memory_id": 3, "text": "python two"}],
+            "total": 3, "limit": 1, "offset": 1,
+        })
+
+    def test_search_validates_query_and_pagination_parameters(self):
+        for params in ({}, {"q": ""}, {"q": "   "}, {"q": "x" * 1001},
+                       {"q": "valid", "limit": 0}, {"q": "valid", "limit": 101},
+                       {"q": "valid", "offset": -1}, {"q": "valid", "limit": "bad"}):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get("/memories/search", params=params).status_code, 422)
+
+    def test_search_reflects_memory_updates_and_forgetting(self):
+        first = self.client.post("/memories", json={"text": "old keyword"}).json()
+        second = self.client.post("/memories", json={"text": "keyword remains"}).json()
+        self.client.put(f"/memories/{first['memory_id']}", json={"text": "new phrase"})
+        self.assertEqual([m["memory_id"] for m in self.client.get(
+            "/memories/search", params={"q": "keyword"}).json()["items"]], [second["memory_id"]])
+        self.client.delete(f"/memories/{second['memory_id']}")
+        self.assertEqual(self.client.get("/memories/search", params={"q": "keyword"}).json()["total"], 0)
+        self.assertEqual(self.client.get("/memories/search", params={"q": "new phrase"}).json()["total"], 1)
+
+    def test_search_uses_current_sqlite_state_after_restart(self):
+        stored = self.client.post("/memories", json={"text": "persistent searchable note"}).json()
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.client.__enter__()
+        response = self.client.get("/memories/search", params={"q": "SEARCHABLE"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["items"], [
+            {"memory_id": stored["memory_id"], "text": "persistent searchable note"}
+        ])
 
     def test_update_memory_preserves_id_and_updates_listing_and_retrieval(self):
         stored = self.client.post("/memories", json={"text": "before change"}).json()
@@ -166,10 +201,9 @@ class MemoryApiTests(unittest.TestCase):
         for payload in ({}, {"text": "   "}, {"text": 42}, {"text": "ok", "unexpected": True}):
             with self.subTest(payload=payload):
                 self.assertEqual(self.client.post("/memories", json=payload).status_code, 422)
-        self.assertEqual(
-            self.client.post("/memories/retrieve", json={"text": "query", "max_iterations": 0}).status_code,
-            422,
-        )
+        self.assertEqual(self.client.post(
+            "/memories/retrieve", json={"text": "query", "max_iterations": 0}
+        ).status_code, 422)
 
     def test_path_parameter_must_be_an_integer(self):
         self.assertEqual(self.client.delete("/memories/not-an-id").status_code, 422)
@@ -180,9 +214,7 @@ class MemoryApiTests(unittest.TestCase):
         self.client = TestClient(create_app(database_path=self.database, vector_size=32))
         self.client.__enter__()
         self.assertEqual(self.client.get("/health").json()["memory_count"], 1)
-        retrieved = self.client.post(
-            "/memories/retrieve", json={"text": "persist through API"}
-        ).json()
+        retrieved = self.client.post("/memories/retrieve", json={"text": "persist through API"}).json()
         self.assertIn(saved["memory_id"], retrieved["matching_memory_ids"])
 
     def test_storage_path_parent_is_created(self):
