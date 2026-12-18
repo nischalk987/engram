@@ -9,6 +9,8 @@ class StoreMemoryRequest(BaseModel):
     text: str = Field(min_length=1, max_length=100_000)
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
+    ttl_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @field_validator("text")
     @classmethod
@@ -36,6 +38,7 @@ class UpdateMemoryRequest(BaseModel):
     text: str = Field(min_length=1, max_length=100_000)
     metadata: dict[str, Any] | None = None
     tags: list[str] | None = None
+    expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @field_validator("text")
     @classmethod
@@ -79,6 +82,7 @@ class MemoryResponse(BaseModel):
     pattern: list[int]
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
+    expires_at: float | None = None
 
 
 class MemoryListItem(BaseModel):
@@ -86,6 +90,7 @@ class MemoryListItem(BaseModel):
     text: str
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
+    expires_at: float | None = None
 
 
 class MemoryListResponse(BaseModel):
