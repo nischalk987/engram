@@ -326,6 +326,7 @@ class MemorySystem:
         self._metadata[memory_id] = new_metadata
         self._tags[memory_id] = new_tags
         self._expires_at[memory_id] = new_expiry
+        # Creation and usage statistics describe the memory identity, not its current text.
         try:
             self._refresh_active_memories()
             self._persist()
