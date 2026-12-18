@@ -22,6 +22,39 @@ class MemorySystemTests(unittest.TestCase):
         self.assertEqual(result.retrieval.pattern,list(a.pattern)); self.assertIn(a.memory_id,result.matching_memory_ids)
     def test_retrieval_before_first_store_is_rejected(self):
         with self.assertRaises(MemorySystemError): MemorySystem(vector_size=8).retrieve([1]*8)
+    def test_update_replaces_text_and_pattern_without_changing_id(self):
+        system = MemorySystem(vector_size=32)
+        original = system.store("original content")
+        retained = system.store("retained content")
+        updated = system.update(original.memory_id, "replacement content")
+        self.assertEqual(updated.memory_id, original.memory_id)
+        self.assertEqual(updated.text, "replacement content")
+        self.assertNotEqual(updated.pattern, original.pattern)
+        self.assertEqual(system.get_memory(original.memory_id), updated)
+        self.assertEqual([item.memory_id for item in system.list_memories()], [original.memory_id, retained.memory_id])
+        self.assertEqual(system.memory_count, 2)
+
+    def test_update_preserves_non_contiguous_ids_after_forgetting(self):
+        system = MemorySystem(vector_size=16)
+        first = system.store("first")
+        second = system.store("second")
+        third = system.store("third")
+        system.forget(second.memory_id)
+        updated = system.update(third.memory_id, "third changed")
+        self.assertEqual(updated.memory_id, third.memory_id)
+        self.assertEqual([item.memory_id for item in system.list_memories()], [first.memory_id, third.memory_id])
+        self.assertEqual(system.store("fourth").memory_id, third.memory_id + 1)
+
+    def test_update_rejects_unknown_id_and_invalid_text_without_mutation(self):
+        system = MemorySystem(vector_size=16)
+        record = system.store("unchanged")
+        before_weights = system.get_weights()
+        for memory_id, text in ((999, "new"), (record.memory_id, "   "), (True, "new")):
+            with self.subTest(memory_id=memory_id, text=text), self.assertRaises(MemorySystemError):
+                system.update(memory_id, text)
+            self.assertEqual(system.get_memory(record.memory_id), record)
+            self.assertEqual(system.get_weights(), before_weights)
+
     def test_forget_removes_memory_and_rebuilds_weights(self):
         system=MemorySystem(vector_size=16); a=system.store("first"); b=system.store("second"); system.forget(a.memory_id)
         expected=[[0.0 if i==j else b.pattern[i]*b.pattern[j] for j in range(16)] for i in range(16)]
