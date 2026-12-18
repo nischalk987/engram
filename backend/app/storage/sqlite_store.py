@@ -55,14 +55,6 @@ class SQLiteMemoryStore:
                 self._connection.execute(
                     "UPDATE memories SET created_at=? WHERE created_at IS NULL", (time.time(),)
                 )
-                if "created_at" not in columns:
-                    self._connection.execute("ALTER TABLE memories ADD COLUMN created_at REAL")
-                if "last_accessed_at" not in columns:
-                    self._connection.execute("ALTER TABLE memories ADD COLUMN last_accessed_at REAL")
-                if "access_count" not in columns:
-                    self._connection.execute("ALTER TABLE memories ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
-                now = __import__("time").time()
-                self._connection.execute("UPDATE memories SET created_at=? WHERE created_at IS NULL", (now,))
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS metadata (
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 )""")
@@ -118,10 +110,13 @@ class SQLiteMemoryStore:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
     def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple]) -> None:
-        snapshot = [
-            (*record, None) if len(record) == 5 else ((*record, 0.0, None, 0) if len(record) == 6 else record)
-            for record in records
-        ]
+        snapshot = []
+        for record in records:
+            if len(record) == 5:
+                record = (*record, None)
+            if len(record) == 6:
+                record = (*record, time.time(), None, 0)
+            snapshot.append(record)
         with self._lock:
             try:
                 with self._connection:
