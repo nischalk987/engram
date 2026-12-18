@@ -52,7 +52,7 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(data["limit"], 20)
         self.assertEqual(data["offset"], 0)
         self.assertEqual(data["items"], [
-            {"memory_id": item["memory_id"], "text": item["text"], "metadata": {}, "tags": []} for item in stored
+            {"memory_id": item["memory_id"], "text": item["text"], "metadata": {}, "tags": [], "expires_at": None} for item in stored
         ])
         self.assertNotIn("pattern", data["items"][0])
 
@@ -132,7 +132,7 @@ class MemoryApiTests(unittest.TestCase):
         response = self.client.get("/memories/search", params={"q": "SEARCHABLE"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["items"], [
-            {"memory_id": stored["memory_id"], "text": "persistent searchable note", "metadata": {}, "tags": []}
+            {"memory_id": stored["memory_id"], "text": "persistent searchable note", "metadata": {}, "tags": [], "expires_at": None}
         ])
 
     def test_update_memory_preserves_id_and_updates_listing_and_retrieval(self):
@@ -144,7 +144,7 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(data["text"], "after change")
         listing = self.client.get("/memories").json()
         self.assertEqual(listing["total"], 1)
-        self.assertEqual(listing["items"], [{"memory_id": stored["memory_id"], "text": "after change", "metadata": {}, "tags": []}])
+        self.assertEqual(listing["items"], [{"memory_id": stored["memory_id"], "text": "after change", "metadata": {}, "tags": [], "expires_at": None}])
         retrieved = self.client.post("/memories/retrieve", json={"text": "after change"})
         self.assertEqual(retrieved.status_code, 200)
         self.assertIn(stored["memory_id"], retrieved.json()["matching_memory_ids"])
@@ -169,7 +169,7 @@ class MemoryApiTests(unittest.TestCase):
         self.client = TestClient(create_app(database_path=self.database, vector_size=32))
         self.client.__enter__()
         items = self.client.get("/memories").json()["items"]
-        self.assertEqual(items, [{"memory_id": stored["memory_id"], "text": "new persistent text", "metadata": {}, "tags": []}])
+        self.assertEqual(items, [{"memory_id": stored["memory_id"], "text": "new persistent text", "metadata": {}, "tags": [], "expires_at": None}])
         retrieved = self.client.post("/memories/retrieve", json={"text": "new persistent text"}).json()
         self.assertIn(stored["memory_id"], retrieved["matching_memory_ids"])
 
