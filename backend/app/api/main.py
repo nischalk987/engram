@@ -11,15 +11,9 @@ from fastapi.responses import JSONResponse
 from app.core import MemorySystem, MemorySystemError
 
 from .schemas import (
-    ForgetMemoryResponse,
-    HealthResponse,
-    MemoryListItem,
-    MemoryListResponse,
-    MemoryResponse,
-    RetrieveMemoryRequest,
-    RetrieveMemoryResponse,
-    StoreMemoryRequest,
-    UpdateMemoryRequest,
+    ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
+    MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
+    StoreMemoryRequest, UpdateMemoryRequest,
 )
 
 
@@ -28,7 +22,6 @@ def _default_database_path() -> Path:
 
 
 def create_app(*, database_path: str | Path | None = None, vector_size: int | None = None) -> FastAPI:
-    """Create an API app; tests may inject an isolated SQLite database."""
     resolved_path = Path(database_path).expanduser() if database_path is not None else _default_database_path()
     configured_size = vector_size if vector_size is not None else int(os.getenv("ENGRAM_VECTOR_SIZE", "256"))
     if isinstance(configured_size, bool) or not isinstance(configured_size, int) or configured_size <= 0:
@@ -63,88 +56,68 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
         code = status.HTTP_404_NOT_FOUND if message.startswith("unknown memory_id:") else status.HTTP_400_BAD_REQUEST
         return JSONResponse(status_code=code, content={"detail": message})
 
-    @app.get("/health", response_model=HealthResponse, tags=["system"])
-    def health(memory: MemorySystem = Depends(get_memory_system)) -> HealthResponse:
-        return HealthResponse(
-            status="ok",
-            memory_count=memory.memory_count,
-            vector_size=memory.vector_size,
-            storage="sqlite",
+    def list_response(records, limit: int, offset: int) -> MemoryListResponse:
+        page = records[offset:offset + limit]
+        return MemoryListResponse(
+            items=[MemoryListItem(
+                memory_id=item.memory_id, text=item.text, metadata=item.metadata or {},
+                tags=list(item.tags)
+            ) for item in page],
+            total=len(records), limit=limit, offset=offset,
         )
 
+    @app.get("/health", response_model=HealthResponse, tags=["system"])
+    def health(memory: MemorySystem = Depends(get_memory_system)) -> HealthResponse:
+        return HealthResponse(status="ok", memory_count=memory.memory_count,
+                              vector_size=memory.vector_size, storage="sqlite")
+
     @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"])
-    def store_memory(
-        payload: StoreMemoryRequest,
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> MemoryResponse:
-        stored = memory.store(payload.text)
-        return MemoryResponse(memory_id=stored.memory_id, text=stored.text, pattern=list(stored.pattern))
+    def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
+        stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags)
+        return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
+                              pattern=list(stored.pattern), metadata=stored.metadata or {},
+                              tags=list(stored.tags))
 
     @app.get("/memories", response_model=MemoryListResponse, tags=["memories"])
     def list_memories(
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
+        tag: str | None = Query(default=None, min_length=1, max_length=100),
         memory: MemorySystem = Depends(get_memory_system),
     ) -> MemoryListResponse:
-        records = memory.list_memories()
-        page = records[offset : offset + limit]
-        return MemoryListResponse(
-            items=[MemoryListItem(memory_id=item.memory_id, text=item.text) for item in page],
-            total=len(records),
-            limit=limit,
-            offset=offset,
-        )
+        return list_response(memory.list_memories(tag=tag), limit, offset)
 
     @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"])
     def search_memories(
         q: str = Query(min_length=1, max_length=1000),
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
+        tag: str | None = Query(default=None, min_length=1, max_length=100),
         memory: MemorySystem = Depends(get_memory_system),
     ) -> MemoryListResponse:
-        """Find a case-insensitive substring in stored text, then paginate matches."""
         if not q.strip():
             raise HTTPException(status_code=422, detail="q must not be empty or whitespace-only")
-        records = memory.search_memories(q)
-        page = records[offset : offset + limit]
-        return MemoryListResponse(
-            items=[MemoryListItem(memory_id=item.memory_id, text=item.text) for item in page],
-            total=len(records),
-            limit=limit,
-            offset=offset,
-        )
+        return list_response(memory.search_memories(q, tag=tag), limit, offset)
 
     @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"])
-    def update_memory(
-        memory_id: int,
-        payload: UpdateMemoryRequest,
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> MemoryResponse:
-        updated = memory.update(memory_id, payload.text)
-        return MemoryResponse(
-            memory_id=updated.memory_id,
-            text=updated.text,
-            pattern=list(updated.pattern),
-        )
+    def update_memory(memory_id: int, payload: UpdateMemoryRequest,
+                      memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
+        updated = memory.update(memory_id, payload.text, metadata=payload.metadata, tags=payload.tags)
+        return MemoryResponse(memory_id=updated.memory_id, text=updated.text,
+                              pattern=list(updated.pattern), metadata=updated.metadata or {},
+                              tags=list(updated.tags))
 
     @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
-    def retrieve_memory(
-        payload: RetrieveMemoryRequest,
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> RetrieveMemoryResponse:
+    def retrieve_memory(payload: RetrieveMemoryRequest,
+                        memory: MemorySystem = Depends(get_memory_system)) -> RetrieveMemoryResponse:
         result = memory.retrieve_text(payload.text, max_iterations=payload.max_iterations)
-        return RetrieveMemoryResponse(
-            pattern=list(result.retrieval.pattern),
-            matching_memory_ids=list(result.matching_memory_ids),
-            iterations=result.retrieval.iterations,
-            converged=result.retrieval.converged,
-        )
+        return RetrieveMemoryResponse(pattern=list(result.retrieval.pattern),
+                                       matching_memory_ids=list(result.matching_memory_ids),
+                                       iterations=result.retrieval.iterations,
+                                       converged=result.retrieval.converged)
 
     @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"])
-    def forget_memory(
-        memory_id: int,
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> ForgetMemoryResponse:
+    def forget_memory(memory_id: int, memory: MemorySystem = Depends(get_memory_system)) -> ForgetMemoryResponse:
         memory.forget(memory_id)
         return ForgetMemoryResponse(memory_id=memory_id, forgotten=True)
 

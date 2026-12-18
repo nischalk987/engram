@@ -1,10 +1,14 @@
 """Validated request and response models for the ENGRAM HTTP API."""
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class StoreMemoryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=100_000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)
 
     @field_validator("text")
     @classmethod
@@ -12,11 +16,26 @@ class StoreMemoryRequest(BaseModel):
         if not value.strip():
             raise ValueError("text must not be empty or whitespace-only")
         return value
+
+    @field_validator("tags")
+    @classmethod
+    def validate_tags(cls, value: list[str]) -> list[str]:
+        if any(not isinstance(tag, str) or not tag.strip() for tag in value):
+            raise ValueError("tags must contain non-empty strings")
+        result, seen = [], set()
+        for tag in value:
+            normalized = tag.strip()
+            if normalized.casefold() not in seen:
+                result.append(normalized)
+                seen.add(normalized.casefold())
+        return result
 
 
 class UpdateMemoryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=100_000)
+    metadata: dict[str, Any] | None = None
+    tags: list[str] | None = None
 
     @field_validator("text")
     @classmethod
@@ -24,6 +43,21 @@ class UpdateMemoryRequest(BaseModel):
         if not value.strip():
             raise ValueError("text must not be empty or whitespace-only")
         return value
+
+    @field_validator("tags")
+    @classmethod
+    def validate_tags(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if any(not isinstance(tag, str) or not tag.strip() for tag in value):
+            raise ValueError("tags must contain non-empty strings")
+        result, seen = [], set()
+        for tag in value:
+            normalized = tag.strip()
+            if normalized.casefold() not in seen:
+                result.append(normalized)
+                seen.add(normalized.casefold())
+        return result
 
 
 class RetrieveMemoryRequest(BaseModel):
@@ -43,11 +77,15 @@ class MemoryResponse(BaseModel):
     memory_id: int
     text: str
     pattern: list[int]
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)
 
 
 class MemoryListItem(BaseModel):
     memory_id: int
     text: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)
 
 
 class MemoryListResponse(BaseModel):
