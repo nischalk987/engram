@@ -25,21 +25,17 @@ def _default_database_path() -> Path:
     return Path(os.getenv("ENGRAM_DATABASE_PATH", "data/engram.sqlite3")).expanduser()
 
 
-def create_app(
-    *,
-    database_path: str | Path | None = None,
-    vector_size: int | None = None,
-) -> FastAPI:
+def create_app(*, database_path: str | Path | None = None, vector_size: int | None = None) -> FastAPI:
     """Create an API app; tests may inject an isolated SQLite database."""
     resolved_path = Path(database_path).expanduser() if database_path is not None else _default_database_path()
-    resolved_vector_size = vector_size if vector_size is not None else int(os.getenv("ENGRAM_VECTOR_SIZE", "256"))
-    if isinstance(resolved_vector_size, bool) or resolved_vector_size <= 0:
+    configured_size = vector_size if vector_size is not None else int(os.getenv("ENGRAM_VECTOR_SIZE", "256"))
+    if isinstance(configured_size, bool) or not isinstance(configured_size, int) or configured_size <= 0:
         raise ValueError("vector_size must be a positive integer")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         resolved_path.parent.mkdir(parents=True, exist_ok=True)
-        memory = MemorySystem(vector_size=resolved_vector_size, database_path=resolved_path)
+        memory = MemorySystem(vector_size=configured_size, database_path=resolved_path)
         app.state.memory_system = memory
         try:
             yield
