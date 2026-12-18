@@ -82,6 +82,9 @@ class StoredMemory:
     metadata: dict[str, Any] | None = None
     tags: tuple[str, ...] = ()
     expires_at: float | None = None
+    created_at: float = 0.0
+    last_accessed_at: float | None = None
+    access_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,9 @@ class MemorySystem:
             self._metadata: dict[int, dict[str, Any]] = {}
             self._tags: dict[int, tuple[str, ...]] = {}
             self._expires_at: dict[int, float | None] = {}
+            self._created_at: dict[int, float] = {}
+            self._last_accessed_at: dict[int, float | None] = {}
+            self._access_count: dict[int, int] = {}
             self._patterns: dict[int, tuple[int, ...]] = {}
             self._restore_records(records, next_memory_id)
             self._refresh_active_memories()
@@ -137,11 +143,17 @@ class MemorySystem:
             if len(record) == 3:
                 memory_id, text, pattern = record
                 metadata, tags, expires_at = {}, (), None
+                created_at, last_accessed_at, access_count = self._clock(), None, 0
             elif len(record) == 5:
                 memory_id, text, pattern, metadata, tags = record
                 expires_at = None
+                created_at, last_accessed_at, access_count = self._clock(), None, 0
             elif len(record) == 6:
                 memory_id, text, pattern, metadata, tags, expires_at = record
+                created_at, last_accessed_at, access_count = self._clock(), None, 0
+            elif len(record) == 9:
+                (memory_id, text, pattern, metadata, tags, expires_at,
+                 created_at, last_accessed_at, access_count) = record
             else:
                 raise MemorySystemError("invalid persisted memory record")
             if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id <= previous_id:
@@ -155,6 +167,11 @@ class MemorySystem:
             self._metadata[memory_id] = _normalize_metadata(metadata)
             self._tags[memory_id] = _normalize_tags(tags)
             self._expires_at[memory_id] = _normalize_expiration(expires_at)
+            self._created_at[memory_id] = float(created_at)
+            self._last_accessed_at[memory_id] = None if last_accessed_at is None else float(last_accessed_at)
+            if isinstance(access_count, bool) or not isinstance(access_count, int) or access_count < 0:
+                raise MemorySystemError("access_count must be a non-negative integer")
+            self._access_count[memory_id] = access_count
             previous_id = memory_id
         restored_next_id = previous_id + 1 if next_memory_id is None else next_memory_id
         if isinstance(restored_next_id, bool) or not isinstance(restored_next_id, int) or restored_next_id <= previous_id:
@@ -164,7 +181,8 @@ class MemorySystem:
     def _all_records(self):
         return [
             (mid, self._texts[mid], self._patterns[mid], self._metadata[mid],
-             self._tags[mid], self._expires_at[mid])
+             self._tags[mid], self._expires_at[mid], self._created_at[mid],
+             self._last_accessed_at[mid], self._access_count[mid])
             for mid in sorted(self._texts)
         ]
 
@@ -194,7 +212,8 @@ class MemorySystem:
         return StoredMemory(
             memory_id, self._texts[memory_id], pattern,
             _normalize_metadata(self._metadata[memory_id]), self._tags[memory_id],
-            self._expires_at[memory_id]
+            self._expires_at[memory_id], self._created_at[memory_id],
+            self._last_accessed_at[memory_id], self._access_count[memory_id]
         )
 
     def store(
@@ -221,12 +240,16 @@ class MemorySystem:
         self._metadata[memory_id] = normalized_metadata
         self._tags[memory_id] = normalized_tags
         self._expires_at[memory_id] = expiry
+        self._created_at[memory_id] = self._clock()
+        self._last_accessed_at[memory_id] = None
+        self._access_count[memory_id] = 0
         self._next_memory_id += 1
         try:
             self._refresh_active_memories()
             self._persist()
         except MemorySystemError:
-            for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at):
+            for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
+                            self._created_at, self._last_accessed_at, self._access_count):
                 mapping.pop(memory_id, None)
             self._next_memory_id = old_next
             self._refresh_active_memories()
@@ -250,6 +273,19 @@ class MemorySystem:
             memory_id for memory_id, pattern in self._forgetting.get_memories()
             if pattern == recalled
         )
+        if matches:
+            accessed_at = self._clock()
+            previous = {mid: (self._last_accessed_at[mid], self._access_count[mid]) for mid in matches}
+            try:
+                for mid in matches:
+                    self._last_accessed_at[mid] = accessed_at
+                    self._access_count[mid] += 1
+                self._persist()
+            except MemorySystemError:
+                for mid, (last_accessed, count) in previous.items():
+                    self._last_accessed_at[mid] = last_accessed
+                    self._access_count[mid] = count
+                raise
         return MemoryRetrievalResult(retrieval, matches)
 
     def retrieve_text(
