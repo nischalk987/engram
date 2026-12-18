@@ -89,7 +89,6 @@ class MemoryAccessHistoryTests(unittest.TestCase):
             reopened.close()
 
     def test_schema_v3_database_migrates_with_usage_defaults(self):
-        import json
         import sqlite3
 
         with tempfile.TemporaryDirectory() as folder:
