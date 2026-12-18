@@ -94,6 +94,9 @@ class MemoryResponse(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
     expires_at: float | None = None
+    created_at: float
+    last_accessed_at: float | None = None
+    access_count: int = 0
 
 
 class MemoryListItem(BaseModel):
@@ -102,6 +105,9 @@ class MemoryListItem(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
     expires_at: float | None = None
+    created_at: float
+    last_accessed_at: float | None = None
+    access_count: int = 0
 
 
 class MemoryListResponse(BaseModel):
