@@ -40,6 +40,17 @@ class SQLitePersistenceTests(unittest.TestCase):
         self.assertEqual([m.memory_id for m in second.list_memories()], [second_id, third_id])
         second.close()
 
+    def test_id_is_not_reused_when_latest_memory_is_forgotten(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        first.store("first")
+        latest_id = first.store("latest").memory_id
+        first.forget(latest_id)
+        first.close()
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        next_id = second.store("after restart").memory_id
+        self.assertGreater(next_id, latest_id)
+        second.close()
+
     def test_forgetting_stays_deleted_after_reopen(self):
         first = MemorySystem(vector_size=16, database_path=self.database)
         removed = first.store("remove")
