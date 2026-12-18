@@ -74,3 +74,28 @@ insertion position remain unchanged.
 SQLite stores metadata and tags as JSON columns. Existing schema-v1 databases
 are migrated in place, assigning `{}` and `[]` to existing records. The
 migration does not change text, patterns, IDs, or association behavior.
+
+
+## Memory expiration (TTL)
+
+Memories are permanent by default. To create a temporary memory, provide
+`ttl_seconds` (a positive finite number of seconds) or an absolute
+`expires_at` Unix timestamp in seconds. Do not provide both.
+
+```json
+{"text":"Temporary reminder","ttl_seconds":3600}
+```
+
+Responses include `expires_at` (Unix timestamp or `null`). Expired memories
+are excluded from listing, text search, associative retrieval, and the health
+memory count. Expired rows remain persisted; they are not physically deleted.
+The associative weight matrix is rebuilt from currently unexpired records so
+expired patterns no longer influence recall.
+
+To change an expiration, send `expires_at` in an update request. Set it to a
+future Unix timestamp to change it, or `null` to make the memory permanent.
+Omitting `expires_at` preserves the existing expiration. TTL is accepted only
+when storing a new memory.
+
+SQLite schema version 3 adds a nullable `expires_at` column. Existing records
+are migrated with `NULL`, preserving their permanent status.

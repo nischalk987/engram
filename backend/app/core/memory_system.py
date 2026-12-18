@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .encoding import EncodingError, encode_text, normalize_text
 from .forgetting import ForgettingEngine, ForgettingError
@@ -30,6 +31,28 @@ def _normalize_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
     if not isinstance(normalized, dict):
         raise MemorySystemError("metadata must be a JSON object")
     return normalized
+
+
+def _normalize_expiration(value: int | float | None) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise MemorySystemError("expires_at must be a Unix timestamp or null")
+    result = float(value)
+    if not (0 < result < float("inf")):
+        raise MemorySystemError("expires_at must be a finite positive Unix timestamp")
+    return result
+
+
+def _expiration_from_ttl(ttl_seconds: int | float | None, now: float) -> float | None:
+    if ttl_seconds is None:
+        return None
+    if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, (int, float)):
+        raise MemorySystemError("ttl_seconds must be a positive number")
+    ttl = float(ttl_seconds)
+    if not (0 < ttl < float("inf")):
+        raise MemorySystemError("ttl_seconds must be a finite positive number")
+    return now + ttl
 
 
 def _normalize_tags(tags: Sequence[str] | None) -> tuple[str, ...]:
@@ -58,6 +81,7 @@ class StoredMemory:
     pattern: tuple[int, ...]
     metadata: dict[str, Any] | None = None
     tags: tuple[str, ...] = ()
+    expires_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -71,10 +95,12 @@ class MemorySystem:
     """Coordinate encoding, associative storage, retrieval, and forgetting."""
 
     def __init__(
-        self, *, vector_size: int = 256, database_path: str | Path | None = None
+        self, *, vector_size: int = 256, database_path: str | Path | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         if isinstance(vector_size, bool) or not isinstance(vector_size, int) or vector_size <= 0:
             raise MemorySystemError("vector_size must be a positive integer")
+        self._clock = clock or time.time
         self._store: SQLiteMemoryStore | None = None
         try:
             self._store = SQLiteMemoryStore(database_path) if database_path is not None else None
@@ -90,7 +116,10 @@ class MemorySystem:
             self._texts: dict[int, str] = {}
             self._metadata: dict[int, dict[str, Any]] = {}
             self._tags: dict[int, tuple[str, ...]] = {}
+            self._expires_at: dict[int, float | None] = {}
+            self._patterns: dict[int, tuple[int, ...]] = {}
             self._restore_records(records, next_memory_id)
+            self._refresh_active_memories()
             if self._store is not None and persisted_size is None:
                 self._persist()
         except (SQLiteStoreError, ForgettingError) as exc:
@@ -107,80 +136,108 @@ class MemorySystem:
         for record in records:
             if len(record) == 3:
                 memory_id, text, pattern = record
-                metadata, tags = {}, ()
+                metadata, tags, expires_at = {}, (), None
             elif len(record) == 5:
                 memory_id, text, pattern, metadata, tags = record
+                expires_at = None
+            elif len(record) == 6:
+                memory_id, text, pattern, metadata, tags, expires_at = record
             else:
                 raise MemorySystemError("invalid persisted memory record")
             if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id <= previous_id:
                 raise MemorySystemError("memory IDs must be positive and insertion-ordered")
             if len(pattern) != self.vector_size:
-                raise MemorySystemError(
-                    f"memory {memory_id} pattern length does not match vector_size"
-                )
+                raise MemorySystemError(f"memory {memory_id} pattern length does not match vector_size")
             if not isinstance(text, str) or not text:
                 raise MemorySystemError(f"invalid text for memory {memory_id}")
-            self._forgetting._association.learn(pattern)
-            self._forgetting._memories[memory_id] = tuple(pattern)
+            self._patterns[memory_id] = tuple(pattern)
             self._texts[memory_id] = text
             self._metadata[memory_id] = _normalize_metadata(metadata)
             self._tags[memory_id] = _normalize_tags(tags)
+            self._expires_at[memory_id] = _normalize_expiration(expires_at)
             previous_id = memory_id
         restored_next_id = previous_id + 1 if next_memory_id is None else next_memory_id
         if isinstance(restored_next_id, bool) or not isinstance(restored_next_id, int) or restored_next_id <= previous_id:
             raise MemorySystemError("next_memory_id must be greater than every stored memory ID")
-        self._forgetting._next_memory_id = restored_next_id
+        self._next_memory_id = restored_next_id
 
-    def _records(self):
+    def _all_records(self):
         return [
-            (memory_id, self._texts[memory_id], pattern,
-             self._metadata[memory_id], self._tags[memory_id])
-            for memory_id, pattern in self._forgetting.get_memories()
+            (mid, self._texts[mid], self._patterns[mid], self._metadata[mid],
+             self._tags[mid], self._expires_at[mid])
+            for mid in sorted(self._texts)
         ]
 
     def _persist(self) -> None:
         if self._store is not None:
             try:
-                self._store.save_state(self.vector_size, self._forgetting._next_memory_id, self._records())
+                self._store.save_state(self.vector_size, self._next_memory_id, self._all_records())
             except Exception as exc:
                 raise MemorySystemError(str(exc)) from exc
+
+    def _is_expired(self, memory_id: int, now: float | None = None) -> bool:
+        expiry = self._expires_at[memory_id]
+        return expiry is not None and expiry <= (self._clock() if now is None else now)
+
+    def _refresh_active_memories(self) -> None:
+        now = self._clock()
+        replacement = ForgettingEngine(self.vector_size)
+        for mid in sorted(self._patterns):
+            if not self._is_expired(mid, now):
+                pattern = self._patterns[mid]
+                replacement._association.learn(pattern)
+                replacement._memories[mid] = pattern
+        replacement._next_memory_id = self._next_memory_id
+        self._forgetting = replacement
 
     def _snapshot(self, memory_id: int, pattern: tuple[int, ...]) -> StoredMemory:
         return StoredMemory(
             memory_id, self._texts[memory_id], pattern,
-            _normalize_metadata(self._metadata[memory_id]), self._tags[memory_id]
+            _normalize_metadata(self._metadata[memory_id]), self._tags[memory_id],
+            self._expires_at[memory_id]
         )
 
     def store(
         self, text: str, *, metadata: Mapping[str, Any] | None = None,
-        tags: Sequence[str] | None = None
+        tags: Sequence[str] | None = None, ttl_seconds: int | float | None = None,
+        expires_at: int | float | None = None
     ) -> StoredMemory:
-        """Store normalized text with optional JSON metadata and tags."""
+        """Store text with optional TTL or absolute Unix expiration."""
+        if ttl_seconds is not None and expires_at is not None:
+            raise MemorySystemError("provide either ttl_seconds or expires_at, not both")
         normalized_metadata = _normalize_metadata(metadata)
         normalized_tags = _normalize_tags(tags)
+        expiry = (_expiration_from_ttl(ttl_seconds, self._clock())
+                  if ttl_seconds is not None else _normalize_expiration(expires_at))
         try:
             normalized = normalize_text(text)
-            pattern = encode_text(normalized, vector_size=self.vector_size)
-            memory_id = self._forgetting.remember(pattern)
-        except (EncodingError, ForgettingError) as exc:
+            pattern = tuple(encode_text(normalized, vector_size=self.vector_size))
+        except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
+        memory_id = self._next_memory_id
+        old_next = self._next_memory_id
+        self._patterns[memory_id] = pattern
         self._texts[memory_id] = normalized
         self._metadata[memory_id] = normalized_metadata
         self._tags[memory_id] = normalized_tags
+        self._expires_at[memory_id] = expiry
+        self._next_memory_id += 1
         try:
+            self._refresh_active_memories()
             self._persist()
         except MemorySystemError:
-            self._forgetting.forget(memory_id)
-            del self._texts[memory_id]
-            del self._metadata[memory_id]
-            del self._tags[memory_id]
+            for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at):
+                mapping.pop(memory_id, None)
+            self._next_memory_id = old_next
+            self._refresh_active_memories()
             raise
-        return self._snapshot(memory_id, tuple(pattern))
+        return self._snapshot(memory_id, pattern)
 
     def retrieve(
         self, query_pattern: Sequence[int], *, max_iterations: int = 20
     ) -> MemoryRetrievalResult:
-        if self.memory_count == 0:
+        self._refresh_active_memories()
+        if not self._forgetting.get_memories():
             raise MemorySystemError("cannot retrieve before storing a memory")
         try:
             retrieval = RetrievalEngine(self._forgetting.get_weights()).retrieve(
@@ -207,107 +264,97 @@ class MemorySystem:
     def update(
         self, memory_id: int, text: str, *,
         metadata: Mapping[str, Any] | None = None,
-        tags: Sequence[str] | None = None
+        tags: Sequence[str] | None = None,
+        expires_at: int | float | None = None,
+        preserve_expiration: bool = True,
     ) -> StoredMemory:
-        """Update text; omitted metadata/tags are preserved, supplied values replace."""
+        """Update a memory; omitted fields are preserved and explicit null clears expiry."""
+        self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int):
             raise MemorySystemError("memory_id must be an integer")
-        records = dict(self._forgetting.get_memories())
-        if memory_id not in records:
+        if memory_id not in self._patterns or self._is_expired(memory_id):
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         new_metadata = self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata)
         new_tags = self._tags[memory_id] if tags is None else _normalize_tags(tags)
+        new_expiry = self._expires_at[memory_id] if preserve_expiration else _normalize_expiration(expires_at)
         try:
             normalized = normalize_text(text)
-            pattern = encode_text(normalized, vector_size=self.vector_size)
+            pattern = tuple(encode_text(normalized, vector_size=self.vector_size))
         except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
-
-        before = self._records()
-        before_next_id = self._forgetting._next_memory_id
-        updated = [
-            (stored_id, normalized if stored_id == memory_id else stored_text,
-             tuple(pattern) if stored_id == memory_id else stored_pattern,
-             new_metadata if stored_id == memory_id else stored_metadata,
-             new_tags if stored_id == memory_id else stored_tags)
-            for stored_id, stored_text, stored_pattern, stored_metadata, stored_tags in before
-        ]
-        replacement = ForgettingEngine(self.vector_size)
-        for stored_id, _, stored_pattern, _, _ in updated:
-            replacement._association.learn(stored_pattern)
-            replacement._memories[stored_id] = tuple(stored_pattern)
-        replacement._next_memory_id = before_next_id
-
-        old_engine, old_texts, old_metadata, old_tags = self._forgetting, self._texts, self._metadata, self._tags
-        self._forgetting = replacement
-        self._texts = {mid: text_value for mid, text_value, _, _, _ in updated}
-        self._metadata = {mid: _normalize_metadata(meta) for mid, _, _, meta, _ in updated}
-        self._tags = {mid: tag_value for mid, _, _, _, tag_value in updated}
+        old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
+               dict(self._tags), dict(self._expires_at))
+        self._patterns[memory_id] = pattern
+        self._texts[memory_id] = normalized
+        self._metadata[memory_id] = new_metadata
+        self._tags[memory_id] = new_tags
+        self._expires_at[memory_id] = new_expiry
         try:
+            self._refresh_active_memories()
             self._persist()
         except MemorySystemError:
-            self._forgetting, self._texts, self._metadata, self._tags = old_engine, old_texts, old_metadata, old_tags
+            (self._patterns, self._texts, self._metadata,
+             self._tags, self._expires_at) = old
+            self._refresh_active_memories()
             raise
-        return self.get_memory(memory_id)
+        return self._snapshot(memory_id, pattern)
 
     def forget(self, memory_id: int) -> None:
-        before = self._records()
-        before_next_id = self._forgetting._next_memory_id
+        self._refresh_active_memories()
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int):
+            raise MemorySystemError("memory_id must be an integer")
+        if memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
+               dict(self._tags), dict(self._expires_at))
+        for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at):
+            mapping.pop(memory_id)
         try:
-            self._forgetting.forget(memory_id)
-        except ForgettingError as exc:
-            raise MemorySystemError(str(exc)) from exc
-        del self._texts[memory_id]
-        del self._metadata[memory_id]
-        del self._tags[memory_id]
-        try:
+            self._refresh_active_memories()
             self._persist()
         except MemorySystemError:
-            self._forgetting = ForgettingEngine(self.vector_size)
-            self._texts, self._metadata, self._tags = {}, {}, {}
-            self._restore_records(before, before_next_id)
+            (self._patterns, self._texts, self._metadata,
+             self._tags, self._expires_at) = old
+            self._refresh_active_memories()
             raise
 
     def get_memory(self, memory_id: int) -> StoredMemory:
+        self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int):
             raise MemorySystemError("memory_id must be an integer")
-        records = dict(self._forgetting.get_memories())
-        if memory_id not in records:
+        if memory_id not in self._patterns or self._is_expired(memory_id):
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
-        return self._snapshot(memory_id, records[memory_id])
+        return self._snapshot(memory_id, self._patterns[memory_id])
 
     def list_memories(self, *, tag: str | None = None) -> tuple[StoredMemory, ...]:
-        """List memories; tag filtering is exact and case-insensitive."""
+        """List unexpired memories; tag matching is exact and case-insensitive."""
+        self._refresh_active_memories()
         normalized_tag = None
         if tag is not None:
             if not isinstance(tag, str) or not tag.strip():
                 raise MemorySystemError("tag must not be empty or whitespace-only")
             normalized_tag = tag.strip().casefold()
-        items = tuple(
-            self._snapshot(memory_id, pattern)
-            for memory_id, pattern in self._forgetting.get_memories()
-        )
+        records = tuple(self._snapshot(mid, self._patterns[mid])
+                        for mid in sorted(self._patterns) if not self._is_expired(mid))
         if normalized_tag is not None:
-            items = tuple(item for item in items if normalized_tag in {t.casefold() for t in item.tags})
-        return items
+            records = tuple(item for item in records
+                            if normalized_tag in {t.casefold() for t in item.tags})
+        return records
 
-    def search_memories(
-        self, query: str, *, tag: str | None = None
-    ) -> tuple[StoredMemory, ...]:
-        """Search text and optionally require an exact, case-insensitive tag."""
+    def search_memories(self, query: str, *, tag: str | None = None) -> tuple[StoredMemory, ...]:
+        """Search unexpired memory text and optionally filter by tag."""
         if not isinstance(query, str) or not query.strip():
             raise MemorySystemError("query must not be empty or whitespace-only")
-        normalized_query = query.casefold()
-        return tuple(
-            item for item in self.list_memories(tag=tag)
-            if normalized_query in item.text.casefold()
-        )
+        needle = query.casefold()
+        return tuple(item for item in self.list_memories(tag=tag)
+                     if needle in item.text.casefold())
 
     @property
     def memory_count(self) -> int:
-        return self._forgetting.memory_count
+        return len(self.list_memories())
 
     def get_weights(self) -> list[list[float]]:
+        self._refresh_active_memories()
         return self._forgetting.get_weights()
 
     def close(self) -> None:
