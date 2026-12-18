@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -55,8 +54,6 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
             raise HTTPException(status_code=503, detail="memory system is not initialized")
         return memory
 
-    MemoryDependency = Annotated[MemorySystem, Depends(get_memory_system)]
-
     @app.exception_handler(MemorySystemError)
     async def memory_system_error_handler(request: Request, exc: MemorySystemError):
         message = str(exc)
@@ -64,7 +61,7 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
         return JSONResponse(status_code=code, content={"detail": message})
 
     @app.get("/health", response_model=HealthResponse, tags=["system"])
-    def health(memory: MemoryDependency) -> HealthResponse:
+    def health(memory: MemorySystem = Depends(get_memory_system)) -> HealthResponse:
         return HealthResponse(
             status="ok",
             memory_count=memory.memory_count,
@@ -73,12 +70,18 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
         )
 
     @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"])
-    def store_memory(payload: StoreMemoryRequest, memory: MemoryDependency) -> MemoryResponse:
+    def store_memory(
+        payload: StoreMemoryRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> MemoryResponse:
         stored = memory.store(payload.text)
         return MemoryResponse(memory_id=stored.memory_id, text=stored.text, pattern=list(stored.pattern))
 
     @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
-    def retrieve_memory(payload: RetrieveMemoryRequest, memory: MemoryDependency) -> RetrieveMemoryResponse:
+    def retrieve_memory(
+        payload: RetrieveMemoryRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> RetrieveMemoryResponse:
         result = memory.retrieve_text(payload.text, max_iterations=payload.max_iterations)
         return RetrieveMemoryResponse(
             pattern=list(result.retrieval.pattern),
@@ -88,7 +91,10 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
         )
 
     @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"])
-    def forget_memory(memory_id: int, memory: MemoryDependency) -> ForgetMemoryResponse:
+    def forget_memory(
+        memory_id: int,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> ForgetMemoryResponse:
         memory.forget(memory_id)
         return ForgetMemoryResponse(memory_id=memory_id, forgotten=True)
 
