@@ -103,7 +103,7 @@ class MemoryApiTests(unittest.TestCase):
         response = self.client.get("/memories/search", params={"q": "python", "limit": 1, "offset": 1})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            "items": [{"memory_id": 3, "text": "python two", "metadata": {}, "tags": []}],
+            "items": [{"memory_id": 3, "text": "python two", "metadata": {}, "tags": [], "expires_at": None}],
             "total": 3, "limit": 1, "offset": 1,
         })
 
