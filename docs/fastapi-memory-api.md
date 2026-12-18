@@ -40,6 +40,30 @@ Request:
 
 Returns HTTP 201 with the memory ID, normalized text, and bipolar pattern.
 
+### List memories
+
+`GET /memories?limit=20&offset=0`
+
+Returns a page of stored memory records, ordered by ascending memory ID.
+The response includes `items` (each containing `memory_id` and normalized
+`text`), `total` (the total number of memories), and the effective
+`limit` and `offset`. The default page size is 20; `limit` must be between
+1 and 100, and `offset` must be zero or greater. An offset beyond the end
+returns an empty `items` array while retaining the total count.
+
+Example response:
+
+```json
+{
+  "items": [
+    {"memory_id": 1, "text": "The meeting is on Friday"}
+  ],
+  "total": 1,
+  "limit": 20,
+  "offset": 0
+}
+```
+
 ### Retrieve a memory
 
 `POST /memories/retrieve`
@@ -61,7 +85,7 @@ Deletes the selected memory and returns the deleted ID.
 
 ## Errors
 
-- HTTP 422: request validation or malformed path parameter.
+- HTTP 422: request validation or malformed path/query parameter.
 - HTTP 400: invalid memory operation (for example, retrieval with an empty ledger).
 - HTTP 404: memory ID does not exist.
 - HTTP 503: application memory service is not initialized.
