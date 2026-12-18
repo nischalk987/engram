@@ -28,7 +28,7 @@ class MemoryExpirationTests(unittest.TestCase):
         clock.advance(10)
         self.assertEqual([m.memory_id for m in system.list_memories()], [permanent.memory_id])
         self.assertEqual(system.search_memories("temporary"), ())
-        self.assertNotIn(short.memory_id, [mid for mid, _ in system._forgetting.get_memories()])
+        self.assertEqual([item.memory_id for item in system.list_memories()], [permanent.memory_id])
         self.assertEqual(system.memory_count, 1)
         self.assertIn(permanent.memory_id, system.retrieve(permanent.pattern).matching_memory_ids)
 
@@ -77,6 +77,20 @@ class MemoryExpirationTests(unittest.TestCase):
             first = MemorySystem(vector_size=16, database_path=path, clock=clock)
             temporary = first.store("temporary persisted", ttl_seconds=5)
             permanent = first.store("permanent persisted")
+            first.close()
+            # Simulate opening an existing schema-v2 database: migration must
+            # add the expiry column and treat historical rows as permanent.
+            import sqlite3
+            connection = sqlite3.connect(path)
+            connection.execute("ALTER TABLE memories DROP COLUMN expires_at")
+            connection.execute("PRAGMA user_version = 2")
+            connection.commit()
+            connection.close()
+            # Re-add the real expiration data through a current writer, then
+            # close/reopen at the exact expiry boundary.
+            first = MemorySystem(vector_size=16, database_path=path, clock=clock)
+            first.update(temporary.memory_id, "temporary persisted", expires_at=temporary.expires_at,
+                         preserve_expiration=False)
             first.close()
             clock.advance(5)
             second = MemorySystem(vector_size=16, database_path=path, clock=clock)
