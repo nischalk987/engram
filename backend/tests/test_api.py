@@ -31,6 +31,9 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         data = response.json()
         self.assertEqual(data["memory_id"], 1)
+        self.assertEqual(data["access_count"], 0)
+        self.assertIsNone(data["last_accessed_at"])
+        self.assertGreater(data["created_at"], 0)
         self.assertEqual(data["text"], "hello ENGRAM")
         self.assertEqual(len(data["pattern"]), 32)
         self.assertTrue(set(data["pattern"]).issubset({-1, 1}))
@@ -179,6 +182,21 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(stored["memory_id"], response.json()["matching_memory_ids"])
         self.assertEqual(len(response.json()["pattern"]), 32)
+        self.assertEqual(self.client.get("/memories").json()["items"][0]["access_count"], 1)
+        self.assertIsNotNone(self.client.get("/memories").json()["items"][0]["last_accessed_at"])
+
+    def test_listing_and_search_do_not_increment_access_count(self):
+        saved = self.client.post("/memories", json={"text": "usage history searchable"}).json()
+        self.client.get("/memories")
+        self.client.get("/memories/search", params={"q": "history"})
+        self.assertEqual(self.client.get("/memories").json()["items"][0]["access_count"], 0)
+
+    def test_retrieve_increments_access_count_once_per_matching_memory(self):
+        first = self.client.post("/memories", json={"text": "duplicate recall"}).json()
+        second = self.client.post("/memories", json={"text": "duplicate recall"}).json()
+        response = self.client.post("/memories/retrieve", json={"text": "duplicate recall"})
+        self.assertEqual(set(response.json()["matching_memory_ids"]), {first["memory_id"], second["memory_id"]})
+        self.assertEqual([item["access_count"] for item in self.client.get("/memories").json()["items"]], [1, 1])
 
     def test_retrieve_empty_system_returns_bad_request(self):
         response = self.client.post("/memories/retrieve", json={"text": "nothing"})
