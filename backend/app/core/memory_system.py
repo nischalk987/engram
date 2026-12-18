@@ -354,7 +354,8 @@ class MemorySystem:
             self._persist()
         except MemorySystemError:
             (self._patterns, self._texts, self._metadata,
-             self._tags, self._expires_at) = old
+             self._tags, self._expires_at, self._created_at,
+             self._last_accessed_at, self._access_count) = old
             self._refresh_active_memories()
             raise
 
