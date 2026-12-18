@@ -34,7 +34,8 @@ class SQLiteMemoryStore:
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 )""")
                 self._connection.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('vector_size','')")
-                self._connection.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('next_memory_id','1')")
+                next_id = self._connection.execute("SELECT COALESCE(MAX(memory_id), 0) + 1 FROM memories").fetchone()[0]
+                self._connection.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('next_memory_id',?)", (str(next_id),))
                 self._connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
         except (sqlite3.Error, OSError, SQLiteStoreError) as exc:
             self.close()
