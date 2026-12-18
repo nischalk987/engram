@@ -1,0 +1,108 @@
+"""Tests for SQLite-backed MemorySystem persistence."""
+import os
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from app.core import MemorySystem, MemorySystemError
+
+
+class SQLitePersistenceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.database = os.path.join(self.temp_dir.name, "engram.sqlite3")
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_memories_weights_and_recall_survive_reopen(self):
+        first = MemorySystem(vector_size=24, database_path=self.database)
+        saved = first.store("persistent memory")
+        first.store("second memory")
+        weights = first.get_weights()
+        first.close()
+        second = MemorySystem(vector_size=24, database_path=self.database)
+        self.assertEqual(second.get_memory(saved.memory_id), saved)
+        self.assertEqual(second.get_weights(), weights)
+        self.assertIn(saved.memory_id, second.retrieve(saved.pattern).matching_memory_ids)
+        second.close()
+
+    def test_ids_remain_monotonic_after_restart_and_deletion(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        first_id = first.store("first").memory_id
+        second_id = first.store("second").memory_id
+        first.forget(first_id)
+        first.close()
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        third_id = second.store("third").memory_id
+        self.assertGreater(third_id, second_id)
+        self.assertEqual([m.memory_id for m in second.list_memories()], [second_id, third_id])
+        second.close()
+
+    def test_id_is_not_reused_when_latest_memory_is_forgotten(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        first.store("first")
+        latest_id = first.store("latest").memory_id
+        first.forget(latest_id)
+        first.close()
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        next_id = second.store("after restart").memory_id
+        self.assertGreater(next_id, latest_id)
+        second.close()
+
+    def test_forgetting_stays_deleted_after_reopen(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        removed = first.store("remove")
+        kept = first.store("keep")
+        first.forget(removed.memory_id)
+        first.close()
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        self.assertEqual([m.memory_id for m in second.list_memories()], [kept.memory_id])
+        with self.assertRaises(MemorySystemError):
+            second.get_memory(removed.memory_id)
+        second.close()
+
+    def test_vector_size_mismatch_is_rejected(self):
+        with MemorySystem(vector_size=12, database_path=self.database) as memory:
+            memory.store("one")
+        with self.assertRaises(MemorySystemError):
+            MemorySystem(vector_size=13, database_path=self.database)
+
+    def test_failed_store_write_rolls_back_memory_state(self):
+        memory = MemorySystem(vector_size=8, database_path=self.database)
+        with patch.object(memory._store, "save_state", side_effect=RuntimeError("disk full")):
+            with self.assertRaises(MemorySystemError):
+                memory.store("not committed")
+        self.assertEqual(memory.memory_count, 0)
+        self.assertEqual(memory.list_memories(), ())
+        memory.close()
+
+    def test_failed_forget_write_restores_memory_state(self):
+        memory = MemorySystem(vector_size=8, database_path=self.database)
+        record = memory.store("keep me")
+        before_weights = memory.get_weights()
+        with patch.object(memory._store, "save_state", side_effect=RuntimeError("disk full")):
+            with self.assertRaises(MemorySystemError):
+                memory.forget(record.memory_id)
+        self.assertEqual(memory.get_memory(record.memory_id), record)
+        self.assertEqual(memory.get_weights(), before_weights)
+        memory.close()
+
+    def test_empty_database_and_context_manager(self):
+        with MemorySystem(vector_size=10, database_path=self.database) as memory:
+            self.assertEqual(memory.memory_count, 0)
+            memory.store("first")
+        with MemorySystem(vector_size=10, database_path=self.database) as reopened:
+            self.assertEqual(reopened.memory_count, 1)
+
+    def test_unknown_schema_version_is_rejected(self):
+        connection = sqlite3.connect(self.database)
+        connection.execute("PRAGMA user_version = 999")
+        connection.close()
+        with self.assertRaises(MemorySystemError):
+            MemorySystem(vector_size=8, database_path=self.database)
+
+
+if __name__ == "__main__":
+    unittest.main()
