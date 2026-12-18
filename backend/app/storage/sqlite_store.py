@@ -100,7 +100,10 @@ class SQLiteMemoryStore:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
     def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple]) -> None:
-        snapshot = list(records)
+        snapshot = [
+            (*record, None) if len(record) == 5 else record
+            for record in records
+        ]
         with self._lock:
             try:
                 with self._connection:
