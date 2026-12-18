@@ -28,6 +28,22 @@ class SQLitePersistenceTests(unittest.TestCase):
         self.assertIn(saved.memory_id, second.retrieve(saved.pattern).matching_memory_ids)
         second.close()
 
+    def test_search_works_after_reopen_and_tracks_changed_records(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        old = first.store("old searchable item")
+        retained = first.store("searchable retained item")
+        first.update(old.memory_id, "replacement content")
+        first.close()
+
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        self.assertEqual([item.memory_id for item in second.search_memories("SEARCHABLE")],
+                         [retained.memory_id])
+        second.forget(retained.memory_id)
+        self.assertEqual(second.search_memories("searchable"), ())
+        self.assertEqual([item.memory_id for item in second.search_memories("replacement")],
+                         [old.memory_id])
+        second.close()
+
     def test_ids_remain_monotonic_after_restart_and_deletion(self):
         first = MemorySystem(vector_size=16, database_path=self.database)
         first_id = first.store("first").memory_id
