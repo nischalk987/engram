@@ -95,6 +95,25 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
             offset=offset,
         )
 
+    @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"])
+    def search_memories(
+        q: str = Query(min_length=1, max_length=1000),
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> MemoryListResponse:
+        """Find a case-insensitive substring in stored text, then paginate matches."""
+        if not q.strip():
+            raise HTTPException(status_code=422, detail="q must not be empty or whitespace-only")
+        records = memory.search_memories(q)
+        page = records[offset : offset + limit]
+        return MemoryListResponse(
+            items=[MemoryListItem(memory_id=item.memory_id, text=item.text) for item in page],
+            total=len(records),
+            limit=limit,
+            offset=offset,
+        )
+
     @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"])
     def update_memory(
         memory_id: int,

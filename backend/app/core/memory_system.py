@@ -100,8 +100,6 @@ class MemorySystem:
             try:
                 self._store.save_state(self.vector_size, self._forgetting._next_memory_id, self._records())
             except Exception as exc:
-                # Keep MemorySystem's public error contract even when the
-                # storage adapter fails unexpectedly (for example, disk I/O).
                 raise MemorySystemError(str(exc)) from exc
 
     def store(self, text: str) -> StoredMemory:
@@ -149,7 +147,6 @@ class MemorySystem:
         except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
         return self.retrieve(pattern, max_iterations=max_iterations)
-
 
     def update(self, memory_id: int, text: str) -> StoredMemory:
         """Replace one memory's text and encoded pattern without changing its ID."""
@@ -199,7 +196,6 @@ class MemorySystem:
         try:
             self._persist()
         except MemorySystemError:
-            # Restore prior ledger, weights, and next ID after a failed write.
             self._forgetting = ForgettingEngine(self.vector_size)
             self._texts = {}
             self._restore_records(before, before_next_id)
@@ -219,6 +215,16 @@ class MemorySystem:
         return tuple(
             StoredMemory(memory_id, self._texts[memory_id], pattern)
             for memory_id, pattern in self._forgetting.get_memories()
+        )
+
+    def search_memories(self, query: str) -> tuple[StoredMemory, ...]:
+        """Search memory text by case-insensitive substring in insertion order."""
+        if not isinstance(query, str) or not query.strip():
+            raise MemorySystemError("query must not be empty or whitespace-only")
+        normalized_query = query.casefold()
+        return tuple(
+            item for item in self.list_memories()
+            if normalized_query in item.text.casefold()
         )
 
     @property

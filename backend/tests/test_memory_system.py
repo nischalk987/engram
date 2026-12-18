@@ -33,7 +33,6 @@ class MemorySystemTests(unittest.TestCase):
         self.assertEqual(system.get_memory(original.memory_id), updated)
         self.assertEqual([item.memory_id for item in system.list_memories()], [original.memory_id, retained.memory_id])
         self.assertEqual(system.memory_count, 2)
-
     def test_update_preserves_non_contiguous_ids_after_forgetting(self):
         system = MemorySystem(vector_size=16)
         first = system.store("first")
@@ -44,7 +43,6 @@ class MemorySystemTests(unittest.TestCase):
         self.assertEqual(updated.memory_id, third.memory_id)
         self.assertEqual([item.memory_id for item in system.list_memories()], [first.memory_id, third.memory_id])
         self.assertEqual(system.store("fourth").memory_id, third.memory_id + 1)
-
     def test_update_rejects_unknown_id_and_invalid_text_without_mutation(self):
         system = MemorySystem(vector_size=16)
         record = system.store("unchanged")
@@ -54,7 +52,34 @@ class MemorySystemTests(unittest.TestCase):
                 system.update(memory_id, text)
             self.assertEqual(system.get_memory(record.memory_id), record)
             self.assertEqual(system.get_weights(), before_weights)
-
+    def test_search_is_case_insensitive_and_preserves_insertion_order(self):
+        system = MemorySystem(vector_size=32)
+        first = system.store("Python programming")
+        system.store("network protocols")
+        third = system.store("PYTHON exercises")
+        self.assertEqual([item.memory_id for item in system.search_memories("python")],
+                         [first.memory_id, third.memory_id])
+    def test_search_matches_substrings_and_handles_empty_results(self):
+        system = MemorySystem(vector_size=16)
+        saved = system.store("associative memory framework")
+        self.assertEqual(system.search_memories("memory"), (saved,))
+        self.assertEqual(system.search_memories("missing"), ())
+    def test_search_rejects_invalid_query(self):
+        system = MemorySystem(vector_size=8)
+        for query in ("", "   ", None, 42):
+            with self.subTest(query=query), self.assertRaises(MemorySystemError):
+                system.search_memories(query)
+    def test_search_reflects_updates_and_forgetting(self):
+        system = MemorySystem(vector_size=16)
+        changed = system.store("old phrase")
+        retained = system.store("old phrase remains")
+        system.update(changed.memory_id, "new phrase")
+        self.assertEqual([item.memory_id for item in system.search_memories("old phrase")],
+                         [retained.memory_id])
+        self.assertEqual([item.memory_id for item in system.search_memories("new phrase")],
+                         [changed.memory_id])
+        system.forget(retained.memory_id)
+        self.assertEqual(system.search_memories("old phrase"), ())
     def test_forget_removes_memory_and_rebuilds_weights(self):
         system=MemorySystem(vector_size=16); a=system.store("first"); b=system.store("second"); system.forget(a.memory_id)
         expected=[[0.0 if i==j else b.pattern[i]*b.pattern[j] for j in range(16)] for i in range(16)]
