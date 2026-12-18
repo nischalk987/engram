@@ -319,7 +319,8 @@ class MemorySystem:
         except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
         old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
-               dict(self._tags), dict(self._expires_at))
+               dict(self._tags), dict(self._expires_at), dict(self._created_at),
+               dict(self._last_accessed_at), dict(self._access_count))
         self._patterns[memory_id] = pattern
         self._texts[memory_id] = normalized
         self._metadata[memory_id] = new_metadata
@@ -330,7 +331,8 @@ class MemorySystem:
             self._persist()
         except MemorySystemError:
             (self._patterns, self._texts, self._metadata,
-             self._tags, self._expires_at) = old
+             self._tags, self._expires_at, self._created_at,
+             self._last_accessed_at, self._access_count) = old
             self._refresh_active_memories()
             raise
         return self._snapshot(memory_id, pattern)
@@ -342,8 +344,10 @@ class MemorySystem:
         if memory_id not in self._patterns:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
-               dict(self._tags), dict(self._expires_at))
-        for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at):
+               dict(self._tags), dict(self._expires_at), dict(self._created_at),
+               dict(self._last_accessed_at), dict(self._access_count))
+        for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
+                        self._created_at, self._last_accessed_at, self._access_count):
             mapping.pop(memory_id)
         try:
             self._refresh_active_memories()
