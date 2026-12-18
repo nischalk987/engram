@@ -237,7 +237,7 @@ class MemorySystem:
         self, query_pattern: Sequence[int], *, max_iterations: int = 20
     ) -> MemoryRetrievalResult:
         self._refresh_active_memories()
-        if self.memory_count == 0:
+        if not self._forgetting.get_memories():
             raise MemorySystemError("cannot retrieve before storing a memory")
         try:
             retrieval = RetrievalEngine(self._forgetting.get_weights()).retrieve(
