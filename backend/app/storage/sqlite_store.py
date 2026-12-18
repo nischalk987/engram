@@ -34,6 +34,7 @@ class SQLiteMemoryStore:
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 )""")
                 self._connection.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('vector_size','')")
+                self._connection.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('next_memory_id','1')")
                 self._connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
         except (sqlite3.Error, OSError, SQLiteStoreError) as exc:
             self.close()
@@ -41,12 +42,16 @@ class SQLiteMemoryStore:
                 raise
             raise SQLiteStoreError(f"could not initialize SQLite storage: {exc}") from exc
 
-    def load(self) -> tuple[int | None, list[tuple[int, str, tuple[int, ...]]]]:
+    def load(self) -> tuple[int | None, int, list[tuple[int, str, tuple[int, ...]]]]:
         try:
             row = self._connection.execute("SELECT value FROM metadata WHERE key='vector_size'").fetchone()
             if row is None:
                 raise SQLiteStoreError("database metadata is incomplete")
             vector_size = int(row[0]) if row[0] else None
+            next_id_row = self._connection.execute("SELECT value FROM metadata WHERE key='next_memory_id'").fetchone()
+            if next_id_row is None:
+                raise SQLiteStoreError("database next_memory_id metadata is missing")
+            next_memory_id = int(next_id_row[0])
             rows = self._connection.execute("SELECT memory_id,text,pattern_json FROM memories ORDER BY created_order").fetchall()
             records = []
             for memory_id, text, encoded in rows:
@@ -54,11 +59,13 @@ class SQLiteMemoryStore:
                 if not isinstance(pattern, list) or any(type(x) is not int or x not in (-1, 1) for x in pattern):
                     raise SQLiteStoreError(f"invalid bipolar pattern for memory {memory_id}")
                 records.append((int(memory_id), text, tuple(pattern)))
-            return vector_size, records
+            if next_memory_id <= max((record[0] for record in records), default=0):
+                raise SQLiteStoreError("next_memory_id must be greater than every stored memory ID")
+            return vector_size, next_memory_id, records
         except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
             raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
-    def save_state(self, vector_size: int, records: Iterable[tuple[int, str, tuple[int, ...]]]) -> None:
+    def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple[int, str, tuple[int, ...]]]) -> None:
         snapshot = list(records)
         try:
             with self._connection:
@@ -67,6 +74,7 @@ class SQLiteMemoryStore:
                 if current and int(current) != vector_size:
                     raise SQLiteStoreError(f"database vector_size is {current}, not {vector_size}")
                 self._connection.execute("UPDATE metadata SET value=? WHERE key='vector_size'", (str(vector_size),))
+                self._connection.execute("UPDATE metadata SET value=? WHERE key='next_memory_id'", (str(next_memory_id),))
                 self._connection.execute("DELETE FROM memories")
                 self._connection.executemany(
                     "INSERT INTO memories(memory_id,text,pattern_json,created_order) VALUES(?,?,?,?)",
