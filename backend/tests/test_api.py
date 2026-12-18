@@ -100,6 +100,44 @@ class MemoryApiTests(unittest.TestCase):
                     422,
                 )
 
+    def test_update_memory_preserves_id_and_updates_listing_and_retrieval(self):
+        stored = self.client.post("/memories", json={"text": "before change"}).json()
+        response = self.client.put(f"/memories/{stored['memory_id']}", json={"text": "after change"})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["memory_id"], stored["memory_id"])
+        self.assertEqual(data["text"], "after change")
+        listing = self.client.get("/memories").json()
+        self.assertEqual(listing["total"], 1)
+        self.assertEqual(listing["items"], [{"memory_id": stored["memory_id"], "text": "after change"}])
+        retrieved = self.client.post("/memories/retrieve", json={"text": "after change"})
+        self.assertEqual(retrieved.status_code, 200)
+        self.assertIn(stored["memory_id"], retrieved.json()["matching_memory_ids"])
+
+    def test_update_unknown_memory_returns_not_found(self):
+        response = self.client.put("/memories/999", json={"text": "updated"})
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("unknown memory_id", response.json()["detail"])
+
+    def test_update_rejects_invalid_payload_and_path(self):
+        memory_id = self.client.post("/memories", json={"text": "keep"}).json()["memory_id"]
+        for payload in ({}, {"text": "   "}, {"text": 42}, {"text": "valid", "extra": True}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.put(f"/memories/{memory_id}", json=payload).status_code, 422)
+        self.assertEqual(self.client.put("/memories/not-an-id", json={"text": "valid"}).status_code, 422)
+
+    def test_updated_memory_survives_api_restart(self):
+        stored = self.client.post("/memories", json={"text": "old text"}).json()
+        response = self.client.put(f"/memories/{stored['memory_id']}", json={"text": "new persistent text"})
+        self.assertEqual(response.status_code, 200)
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.client.__enter__()
+        items = self.client.get("/memories").json()["items"]
+        self.assertEqual(items, [{"memory_id": stored["memory_id"], "text": "new persistent text"}])
+        retrieved = self.client.post("/memories/retrieve", json={"text": "new persistent text"}).json()
+        self.assertIn(stored["memory_id"], retrieved["matching_memory_ids"])
+
     def test_retrieve_returns_matching_memory_id(self):
         stored = self.client.post("/memories", json={"text": "remember this"}).json()
         response = self.client.post("/memories/retrieve", json={"text": "remember this"})
