@@ -1,0 +1,90 @@
+"""SQLite persistence adapter for ENGRAM memory records."""
+from __future__ import annotations
+import json
+import sqlite3
+from pathlib import Path
+from typing import Iterable
+
+class SQLiteStoreError(RuntimeError):
+    """Raised when persistent storage cannot be read or updated."""
+
+class SQLiteMemoryStore:
+    """Persist an ordered memory ledger in a local SQLite database."""
+    SCHEMA_VERSION = 1
+
+    def __init__(self, database_path: str | Path) -> None:
+        if database_path is None:
+            raise SQLiteStoreError("database_path must be a filesystem path")
+        self.database_path = str(database_path)
+        self._connection = None
+        try:
+            self._connection = sqlite3.connect(self.database_path)
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            version = self._connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, self.SCHEMA_VERSION):
+                raise SQLiteStoreError(f"unsupported database schema version {version}; expected {self.SCHEMA_VERSION}")
+            with self._connection:
+                self._connection.execute("""CREATE TABLE IF NOT EXISTS memories (
+                    memory_id INTEGER PRIMARY KEY CHECK(memory_id > 0),
+                    text TEXT NOT NULL CHECK(length(text) > 0),
+                    pattern_json TEXT NOT NULL,
+                    created_order INTEGER NOT NULL UNIQUE CHECK(created_order > 0)
+                )""")
+                self._connection.execute("""CREATE TABLE IF NOT EXISTS metadata (
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL
+                )""")
+                self._connection.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('vector_size','')")
+                self._connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+        except (sqlite3.Error, OSError, SQLiteStoreError) as exc:
+            self.close()
+            if isinstance(exc, SQLiteStoreError):
+                raise
+            raise SQLiteStoreError(f"could not initialize SQLite storage: {exc}") from exc
+
+    def load(self) -> tuple[int | None, list[tuple[int, str, tuple[int, ...]]]]:
+        try:
+            row = self._connection.execute("SELECT value FROM metadata WHERE key='vector_size'").fetchone()
+            if row is None:
+                raise SQLiteStoreError("database metadata is incomplete")
+            vector_size = int(row[0]) if row[0] else None
+            rows = self._connection.execute("SELECT memory_id,text,pattern_json FROM memories ORDER BY created_order").fetchall()
+            records = []
+            for memory_id, text, encoded in rows:
+                pattern = json.loads(encoded)
+                if not isinstance(pattern, list) or any(type(x) is not int or x not in (-1, 1) for x in pattern):
+                    raise SQLiteStoreError(f"invalid bipolar pattern for memory {memory_id}")
+                records.append((int(memory_id), text, tuple(pattern)))
+            return vector_size, records
+        except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
+
+    def save_state(self, vector_size: int, records: Iterable[tuple[int, str, tuple[int, ...]]]) -> None:
+        snapshot = list(records)
+        try:
+            with self._connection:
+                row = self._connection.execute("SELECT value FROM metadata WHERE key='vector_size'").fetchone()
+                current = row[0] if row else ""
+                if current and int(current) != vector_size:
+                    raise SQLiteStoreError(f"database vector_size is {current}, not {vector_size}")
+                self._connection.execute("UPDATE metadata SET value=? WHERE key='vector_size'", (str(vector_size),))
+                self._connection.execute("DELETE FROM memories")
+                self._connection.executemany(
+                    "INSERT INTO memories(memory_id,text,pattern_json,created_order) VALUES(?,?,?,?)",
+                    [(mid, text, json.dumps(list(pattern)), order) for order, (mid, text, pattern) in enumerate(snapshot, 1)],
+                )
+        except (sqlite3.Error, ValueError, TypeError) as exc:
+            raise SQLiteStoreError(f"could not save memory database: {exc}") from exc
+
+    def close(self) -> None:
+        if self._connection is not None:
+            try:
+                self._connection.close()
+            except sqlite3.Error:
+                pass
+            self._connection = None
+
+    def __enter__(self) -> "SQLiteMemoryStore":
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        self.close()
