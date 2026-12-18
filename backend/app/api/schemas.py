@@ -33,6 +33,18 @@ class MemoryResponse(BaseModel):
     pattern: list[int]
 
 
+class MemoryListItem(BaseModel):
+    memory_id: int
+    text: str
+
+
+class MemoryListResponse(BaseModel):
+    items: list[MemoryListItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class RetrieveMemoryResponse(BaseModel):
     pattern: list[int]
     matching_memory_ids: list[int]

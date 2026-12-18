@@ -29,8 +29,13 @@ at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 - `GET /health`: service status, memory count, vector size, and storage type.
 - `POST /memories`: store JSON `{"text":"remember this"}`.
+- `GET /memories?limit=20&offset=0`: list stored memories in ascending ID order with pagination.
 - `POST /memories/retrieve`: recall JSON `{"text":"remember this","max_iterations":20}`.
 - `DELETE /memories/{memory_id}`: forget a memory by its integer ID.
+
+Listing uses a default page size of 20; `limit` is between 1 and 100 and
+`offset` is zero or greater. The listing response includes the current total
+memory count and does not expose internal bipolar patterns.
 
 Validation errors return HTTP 422. Invalid memory operations return HTTP 400,
 and unknown memory IDs return HTTP 404.

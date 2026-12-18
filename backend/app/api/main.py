@@ -5,7 +5,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 
 from app.core import MemorySystem, MemorySystemError
@@ -13,6 +13,8 @@ from app.core import MemorySystem, MemorySystemError
 from .schemas import (
     ForgetMemoryResponse,
     HealthResponse,
+    MemoryListItem,
+    MemoryListResponse,
     MemoryResponse,
     RetrieveMemoryRequest,
     RetrieveMemoryResponse,
@@ -76,6 +78,21 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
     ) -> MemoryResponse:
         stored = memory.store(payload.text)
         return MemoryResponse(memory_id=stored.memory_id, text=stored.text, pattern=list(stored.pattern))
+
+    @app.get("/memories", response_model=MemoryListResponse, tags=["memories"])
+    def list_memories(
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> MemoryListResponse:
+        records = memory.list_memories()
+        page = records[offset : offset + limit]
+        return MemoryListResponse(
+            items=[MemoryListItem(memory_id=item.memory_id, text=item.text) for item in page],
+            total=len(records),
+            limit=limit,
+            offset=offset,
+        )
 
     @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
     def retrieve_memory(
