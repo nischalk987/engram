@@ -150,6 +150,43 @@ class MemorySystem:
             raise MemorySystemError(str(exc)) from exc
         return self.retrieve(pattern, max_iterations=max_iterations)
 
+
+    def update(self, memory_id: int, text: str) -> StoredMemory:
+        """Replace one memory's text and encoded pattern without changing its ID."""
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int):
+            raise MemorySystemError("memory_id must be an integer")
+        records = dict(self._forgetting.get_memories())
+        if memory_id not in records:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        try:
+            normalized = normalize_text(text)
+            pattern = encode_text(normalized, vector_size=self.vector_size)
+        except EncodingError as exc:
+            raise MemorySystemError(str(exc)) from exc
+
+        before = self._records()
+        before_next_id = self._forgetting._next_memory_id
+        updated = [
+            (stored_id, normalized if stored_id == memory_id else stored_text,
+             tuple(pattern) if stored_id == memory_id else stored_pattern)
+            for stored_id, stored_text, stored_pattern in before
+        ]
+        replacement = ForgettingEngine(self.vector_size)
+        for stored_id, _, stored_pattern in updated:
+            replacement._association.learn(stored_pattern)
+            replacement._memories[stored_id] = tuple(stored_pattern)
+        replacement._next_memory_id = before_next_id
+
+        old_engine, old_texts = self._forgetting, self._texts
+        self._forgetting = replacement
+        self._texts = {stored_id: stored_text for stored_id, stored_text, _ in updated}
+        try:
+            self._persist()
+        except MemorySystemError:
+            self._forgetting, self._texts = old_engine, old_texts
+            raise
+        return self.get_memory(memory_id)
+
     def forget(self, memory_id: int) -> None:
         """Delete one memory and persist the rebuilt association state."""
         before = self._records()

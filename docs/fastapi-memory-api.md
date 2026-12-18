@@ -64,6 +64,24 @@ Example response:
 }
 ```
 
+### Update a memory
+
+`PUT /memories/{memory_id}`
+
+Replace the text and encoded pattern for an existing memory while preserving
+its memory ID and insertion position. Association weights are rebuilt from the
+updated ledger, and the change is persisted to SQLite.
+
+Request:
+
+```json
+{"text": "The meeting is on Monday"}
+```
+
+Returns HTTP 200 with the updated memory ID, normalized text, and bipolar
+pattern. A nonexistent ID returns HTTP 404; empty or whitespace-only text and
+malformed requests return HTTP 422.
+
 ### Retrieve a memory
 
 `POST /memories/retrieve`

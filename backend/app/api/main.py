@@ -19,6 +19,7 @@ from .schemas import (
     RetrieveMemoryRequest,
     RetrieveMemoryResponse,
     StoreMemoryRequest,
+    UpdateMemoryRequest,
 )
 
 
@@ -92,6 +93,19 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
             total=len(records),
             limit=limit,
             offset=offset,
+        )
+
+    @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"])
+    def update_memory(
+        memory_id: int,
+        payload: UpdateMemoryRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> MemoryResponse:
+        updated = memory.update(memory_id, payload.text)
+        return MemoryResponse(
+            memory_id=updated.memory_id,
+            text=updated.text,
+            pattern=list(updated.pattern),
         )
 
     @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
