@@ -4,7 +4,9 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+
 from app.core import MemorySystem, MemorySystemError
+
 
 class SQLitePersistenceTests(unittest.TestCase):
     def setUp(self):
@@ -69,7 +71,7 @@ class SQLitePersistenceTests(unittest.TestCase):
         memory = MemorySystem(vector_size=8, database_path=self.database)
         record = memory.store("keep me")
         before_weights = memory.get_weights()
-        with patch.object(memory._store, "save_state", side_effect=SQLiteFailure("disk full")):
+        with patch.object(memory._store, "save_state", side_effect=RuntimeError("disk full")):
             with self.assertRaises(MemorySystemError):
                 memory.forget(record.memory_id)
         self.assertEqual(memory.get_memory(record.memory_id), record)
@@ -90,8 +92,6 @@ class SQLitePersistenceTests(unittest.TestCase):
         with self.assertRaises(MemorySystemError):
             MemorySystem(vector_size=8, database_path=self.database)
 
-class SQLiteFailure(RuntimeError):
-    pass
 
 if __name__ == "__main__":
     unittest.main()
