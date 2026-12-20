@@ -16,7 +16,7 @@ from .schemas import (
     MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
     StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
     MemoryRelationshipResponse, MemoryRelationshipListResponse, DeleteRelationshipResponse,
-    MemoryTraversalResponse,
+    MemoryTraversalResponse, HybridRetrieveMemoryRequest, HybridRetrieveMemoryResponse,
 )
 
 
@@ -171,6 +171,36 @@ def create_app(
                                        matching_memory_ids=list(result.matching_memory_ids),
                                        iterations=result.retrieval.iterations,
                                        converged=result.retrieval.converged)
+
+    @app.post("/memories/retrieve/hybrid", response_model=HybridRetrieveMemoryResponse,
+              tags=["memories"])
+    def hybrid_retrieve_memory(
+        payload: HybridRetrieveMemoryRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> HybridRetrieveMemoryResponse:
+        results = memory.hybrid_retrieve_text(
+            payload.text,
+            top_k=payload.top_k,
+            semantic_weight=payload.semantic_weight,
+            associative_weight=payload.associative_weight,
+            max_iterations=payload.max_iterations,
+        )
+        return HybridRetrieveMemoryResponse(
+            items=[
+                {
+                    "memory_id": item.memory.memory_id,
+                    "text": item.memory.text,
+                    "semantic_score": item.semantic_score,
+                    "associative_score": item.associative_score,
+                    "combined_score": item.combined_score,
+                }
+                for item in results
+            ],
+            total=len(results),
+            top_k=payload.top_k,
+            semantic_weight=payload.semantic_weight,
+            associative_weight=payload.associative_weight,
+        )
 
     @app.post("/memories/relationships", response_model=MemoryRelationshipResponse,
               status_code=201, tags=["relationships"])

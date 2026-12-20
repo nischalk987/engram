@@ -211,6 +211,39 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("cannot retrieve", response.json()["detail"])
 
+    def test_hybrid_retrieval_endpoint_returns_ranked_scores(self):
+        class FakeProvider:
+            dimension = 2
+            def encode(self, text):
+                return {
+                    "query": [1.0, 0.0],
+                    "closest": [1.0, 0.0],
+                    "opposite": [-1.0, 0.0],
+                }[text]
+
+        with tempfile.TemporaryDirectory() as directory:
+            client = TestClient(create_app(
+                database_path=os.path.join(directory, "hybrid.sqlite3"),
+                embedding_provider=FakeProvider(),
+            ))
+            with client:
+                closest = client.post("/memories", json={"text": "closest"}).json()
+                client.post("/memories", json={"text": "opposite"})
+                response = client.post("/memories/retrieve/hybrid", json={
+                    "text": "query", "top_k": 1,
+                    "semantic_weight": 1.0, "associative_weight": 0.0,
+                })
+                self.assertEqual(response.status_code, 200)
+                data = response.json()
+                self.assertEqual(data["total"], 1)
+                self.assertEqual(data["items"][0]["memory_id"], closest["memory_id"])
+                self.assertEqual(data["items"][0]["semantic_score"], 1.0)
+                self.assertEqual(data["semantic_weight"], 1.0)
+                invalid = client.post("/memories/retrieve/hybrid", json={
+                    "text": "query", "semantic_weight": 0.8, "associative_weight": 0.8,
+                })
+                self.assertEqual(invalid.status_code, 422)
+
     def test_forget_deletes_memory(self):
         memory_id = self.client.post("/memories", json={"text": "delete me"}).json()["memory_id"]
         response = self.client.delete(f"/memories/{memory_id}")

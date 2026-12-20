@@ -87,6 +87,44 @@ class RetrieveMemoryRequest(BaseModel):
         return value
 
 
+class HybridRetrieveMemoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=100_000)
+    top_k: int = Field(default=10, ge=1, le=1000)
+    semantic_weight: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    associative_weight: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    max_iterations: int = Field(default=20, ge=1, le=10_000)
+
+    @field_validator("text")
+    @classmethod
+    def reject_whitespace_only(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be empty or whitespace-only")
+        return value
+
+    @model_validator(mode="after")
+    def validate_weights(self):
+        if abs(self.semantic_weight + self.associative_weight - 1.0) > 1e-9:
+            raise ValueError("semantic_weight and associative_weight must sum to 1")
+        return self
+
+
+class HybridRetrievalItem(BaseModel):
+    memory_id: int
+    text: str
+    semantic_score: float
+    associative_score: float
+    combined_score: float
+
+
+class HybridRetrieveMemoryResponse(BaseModel):
+    items: list[HybridRetrievalItem]
+    total: int
+    top_k: int
+    semantic_weight: float
+    associative_weight: float
+
+
 class MemoryResponse(BaseModel):
     memory_id: int
     text: str

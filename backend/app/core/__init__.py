@@ -7,7 +7,8 @@ from .embedding import (EmbeddingProvider, EmbeddingProviderError, HashEmbedding
                         SentenceTransformerEmbeddingProvider, create_embedding_provider)
 from .evaluation import EvaluationEngine, EvaluationError, EvaluationResult
 from .forgetting import ForgettingEngine, ForgettingError
-from .memory_system import MemoryRelationship, MemoryRetrievalResult, MemorySystem, MemorySystemError, StoredMemory
+from .memory_system import (HybridRetrievalResult, MemoryRelationship, MemoryRetrievalResult,
+                            MemorySystem, MemorySystemError, StoredMemory)
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
 
 __all__ = [
@@ -17,7 +18,7 @@ __all__ = [
     "SentenceTransformerEmbeddingProvider", "create_embedding_provider",
     "EvaluationEngine", "EvaluationError", "EvaluationResult",
     "ForgettingEngine", "ForgettingError",
-    "MemoryRelationship", "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
+    "HybridRetrievalResult", "MemoryRelationship", "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
     "RetrievalEngine", "RetrievalError", "RetrievalResult", "StoredMemory",
     "encode_text", "normalize_text",
 ]
