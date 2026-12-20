@@ -139,6 +139,8 @@ class SQLiteMemoryStore:
                 next_relationship_id = int(next_relationship_row[0]) if next_relationship_row else (
                     max((relationship[0] for relationship in relationships), default=0) + 1
                 )
+                if next_relationship_id <= max((edge[0] for edge in relationships), default=0):
+                    raise SQLiteStoreError("next_relationship_id must be greater than every stored relationship ID")
                 return vector_size, next_memory_id, records, relationships, next_relationship_id
             except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
