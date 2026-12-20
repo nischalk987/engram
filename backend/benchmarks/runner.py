@@ -32,8 +32,8 @@ def _percentile(values: list[float], percentile: float) -> float:
 
 def _load_dataset(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("version") != "1.0.0":
-        raise ValueError("unsupported benchmark dataset; expected version 1.0.0")
+    if not isinstance(data, dict) or data.get("version") != "1.1.0":
+        raise ValueError("unsupported benchmark dataset; expected version 1.1.0")
     memories = data.get("memories")
     queries = data.get("queries")
     if not isinstance(memories, list) or not memories or not isinstance(queries, list) or not queries:
@@ -103,6 +103,7 @@ def run_benchmark(
         rankings: dict[str, list[str] | None] = {}
         latencies_ms: list[float] = []
         failures: dict[str, str] = {}
+        candidate_scores: dict[str, list[dict[str, Any]] | None] = {}
         for query in dataset["queries"]:
             query_id = query["id"]
             started = time.perf_counter()
@@ -116,8 +117,18 @@ def run_benchmark(
                     stable_key_by_runtime_id[result.memory.memory_id]
                     for result in results
                 ]
+                candidate_scores[query_id] = [
+                    {
+                        "memory_id": stable_key_by_runtime_id[result.memory.memory_id],
+                        "semantic_score": result.semantic_score,
+                        "associative_score": result.associative_score,
+                        "combined_score": result.combined_score,
+                    }
+                    for result in results
+                ]
             except Exception as exc:
                 rankings[query_id] = None
+                candidate_scores[query_id] = None
                 failures[query_id] = type(exc).__name__
             finally:
                 latencies_ms.append((time.perf_counter() - started) * 1000)
@@ -138,6 +149,33 @@ def run_benchmark(
             },
             "failures": failures,
             "rankings": rankings,
+            "candidate_scores": candidate_scores,
+        }
+
+    baseline_rankings = reports["associative_baseline"]["rankings"]
+    for name, report in reports.items():
+        if name == "associative_baseline":
+            continue
+        current_rankings = report["rankings"]
+        comparable_queries = [
+            query_id for query_id, baseline in baseline_rankings.items()
+            if baseline is not None and current_rankings.get(query_id) is not None
+        ]
+        changed_rankings = [
+            query_id for query_id in comparable_queries
+            if current_rankings[query_id] != baseline_rankings[query_id]
+        ]
+        changed_top1 = [
+            query_id for query_id in comparable_queries
+            if bool(current_rankings[query_id]) and bool(baseline_rankings[query_id])
+            and current_rankings[query_id][0] != baseline_rankings[query_id][0]
+        ]
+        report["comparison_to_associative_baseline"] = {
+            "comparable_query_count": len(comparable_queries),
+            "ranking_changed_query_count": len(changed_rankings),
+            "top1_changed_query_count": len(changed_top1),
+            "ranking_changed_query_ids": changed_rankings,
+            "top1_changed_query_ids": changed_top1,
         }
 
     _, peak_bytes = tracemalloc.get_traced_memory()
