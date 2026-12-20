@@ -92,3 +92,16 @@ An omitted update value preserves the current score. Sort the list with
 `GET /memories?sort_by=importance&order=desc` (or `order=asc`). Without
 `sort_by`, memories remain in insertion order. Existing SQLite databases
 are migrated automatically and receive importance 0.5.
+
+
+### Policy-driven consolidation
+
+Use `ConsolidationPolicy` to configure minimum access count, minimum age,
+maximum batch size, and replay repetitions. Call
+`ConsolidationEngine.consolidate_eligible(memory.list_memories(), policy,
+reason="...")` to run deterministically. The result includes the run ID,
+timestamp, policy name, reason, selected memory IDs, and update counts.
+Empty eligible batches are no-ops. If any learning update fails, weights and
+pattern count are rolled back. To schedule execution, inject an application
+adapter implementing `schedule(callback)`; ENGRAM provides no background
+scheduler. See the Unified Memory Pipeline documentation.
