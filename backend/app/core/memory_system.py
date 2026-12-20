@@ -118,6 +118,7 @@ class MemorySystem:
         try:
             self._store = SQLiteMemoryStore(database_path) if database_path is not None else None
             persisted_size, next_memory_id, records, relationships = (None, 1, [], [])
+            next_relationship_id = 1
             if self._store is not None:
                 loaded = self._store.load()
                 if len(loaded) == 3:
