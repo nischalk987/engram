@@ -329,7 +329,7 @@ class MemoryApiTests(unittest.TestCase):
     def test_memory_survives_application_restart(self):
         saved = self.client.post("/memories", json={"text": "persist through API"}).json()
         self.client.__exit__(None, None, None)
-        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key), headers=self.headers)
         self.client.__enter__()
         self.assertEqual(self.client.get("/health").json()["memory_count"], 1)
         retrieved = self.client.post("/memories/retrieve", json={"text": "persist through API"}).json()
@@ -337,7 +337,7 @@ class MemoryApiTests(unittest.TestCase):
 
     def test_storage_path_parent_is_created(self):
         nested = os.path.join(self.temp_dir.name, "new", "folder", "memories.sqlite3")
-        client = TestClient(create_app(database_path=nested, vector_size=8))
+        client = TestClient(create_app(database_path=nested, vector_size=8, api_key=self.api_key), headers=self.headers)
         with client:
             self.assertEqual(client.get("/health").status_code, 200)
         self.assertTrue(os.path.exists(nested))
