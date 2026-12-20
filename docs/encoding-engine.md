@@ -56,3 +56,31 @@ Run from the `backend` directory:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+
+## Pluggable providers
+
+The default `HashEmbeddingProvider` preserves the versioned SHA-256
+representation and requires no additional dependency. `MemorySystem` also
+accepts an injected provider implementing:
+
+- `dimension`: a positive integer vector dimension.
+- `encode(text)`: a sequence of finite numeric values of exactly that dimension.
+
+The optional `SentenceTransformerEmbeddingProvider` uses a local
+Sentence Transformers model. Install the optional dependency with
+`pip install sentence-transformers`. The default model is
+`sentence-transformers/all-MiniLM-L6-v2`; weights are downloaded and cached
+by the library when first loaded. Text is encoded locally, not sent to an
+ENGRAM-hosted service.
+
+ENGRAM validates the provider output and converts each value to `-1` or `+1`
+by sign so it remains compatible with the existing Hopfield network. This
+retains a semantic signal but is not equivalent to full-precision cosine
+similarity search.
+
+For the API, set `ENGRAM_EMBEDDING_PROVIDER=sentence-transformers` and
+optionally `ENGRAM_EMBEDDING_MODEL`. Keep the same provider/model and
+dimension when reopening a database. Changing model or dimension can make
+existing patterns incompatible; use a new database or re-embed all records
+through a dedicated migration before switching production data.
