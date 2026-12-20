@@ -169,7 +169,9 @@ in the response header and included in the log event. Request logs include
 method, route path, status code, and duration; query strings, request bodies,
 memory text, metadata, and credentials are deliberately excluded.
 
-The logger supports `ENGRAM_LOG_LEVEL` (default: `INFO`). Sensitive keys
+The logger supports `ENGRAM_LOG_LEVEL` (default: `INFO`). Set
+`ENGRAM_METRICS_ENABLED=false` to disable in-process metrics collection
+(the endpoint remains available and returns zeroed counters). Sensitive keys
 such as text/content, metadata, authorization, tokens, API keys, passwords,
 and personal contact fields are redacted by the shared redaction helper.
 Do not add request payloads or exception messages to operational log events.
