@@ -11,6 +11,7 @@ class StoreMemoryRequest(BaseModel):
     tags: list[str] = Field(default_factory=list)
     ttl_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    importance: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False, strict=True)
 
     @model_validator(mode="after")
     def validate_expiration_options(self):
@@ -45,6 +46,7 @@ class UpdateMemoryRequest(BaseModel):
     metadata: dict[str, Any] | None = None
     tags: list[str] | None = None
     expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    importance: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
 
     @field_validator("expires_at", mode="before")
     @classmethod
@@ -135,6 +137,7 @@ class MemoryResponse(BaseModel):
     created_at: float
     last_accessed_at: float | None = None
     access_count: int = 0
+    importance: float = 0.5
 
 
 class MemoryListItem(BaseModel):
@@ -146,6 +149,7 @@ class MemoryListItem(BaseModel):
     created_at: float
     last_accessed_at: float | None = None
     access_count: int = 0
+    importance: float = 0.5
 
 
 class MemoryListResponse(BaseModel):
@@ -216,6 +220,7 @@ class MemoryTraversalItem(BaseModel):
     created_at: float
     last_accessed_at: float | None = None
     access_count: int = 0
+    importance: float = 0.5
     depth: int = Field(ge=1)
 
 

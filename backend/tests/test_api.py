@@ -109,7 +109,7 @@ class MemoryApiTests(unittest.TestCase):
             "items": [{
                 "memory_id": 3, "text": "python two", "metadata": {}, "tags": [],
                 "expires_at": None, "created_at": self.client.get("/memories").json()["items"][2]["created_at"],
-                "last_accessed_at": None, "access_count": 0,
+                "last_accessed_at": None, "access_count": 0, "importance": 0.5,
             }],
             "total": 3, "limit": 1, "offset": 1,
         })

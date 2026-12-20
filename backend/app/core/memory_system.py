@@ -57,6 +57,18 @@ def _expiration_from_ttl(ttl_seconds: int | float | None, now: float) -> float |
     return now + ttl
 
 
+def _normalize_importance(value: int | float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise MemorySystemError("importance must be a finite number between 0 and 1")
+    try:
+        result = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise MemorySystemError("importance must be a finite number between 0 and 1") from exc
+    if not math.isfinite(result) or not 0.0 <= result <= 1.0:
+        raise MemorySystemError("importance must be a finite number between 0 and 1")
+    return result
+
+
 def _normalize_tags(tags: Sequence[str] | None) -> tuple[str, ...]:
     if tags is None:
         return ()
@@ -87,6 +99,7 @@ class StoredMemory:
     created_at: float = 0.0
     last_accessed_at: float | None = None
     access_count: int = 0
+    importance: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -170,6 +183,7 @@ class MemorySystem:
             self._created_at: dict[int, float] = {}
             self._last_accessed_at: dict[int, float | None] = {}
             self._access_count: dict[int, int] = {}
+            self._importance: dict[int, float] = {}
             self._patterns: dict[int, tuple[int, ...]] = {}
             self._relationships: dict[int, MemoryRelationship] = {}
             self._next_relationship_id = next_relationship_id
@@ -193,17 +207,21 @@ class MemorySystem:
             if len(record) == 3:
                 memory_id, text, pattern = record
                 metadata, tags, expires_at = {}, (), None
-                created_at, last_accessed_at, access_count = self._clock(), None, 0
+                created_at, last_accessed_at, access_count, importance = self._clock(), None, 0, 0.5
             elif len(record) == 5:
                 memory_id, text, pattern, metadata, tags = record
                 expires_at = None
-                created_at, last_accessed_at, access_count = self._clock(), None, 0
+                created_at, last_accessed_at, access_count, importance = self._clock(), None, 0, 0.5
             elif len(record) == 6:
                 memory_id, text, pattern, metadata, tags, expires_at = record
-                created_at, last_accessed_at, access_count = self._clock(), None, 0
+                created_at, last_accessed_at, access_count, importance = self._clock(), None, 0, 0.5
             elif len(record) == 9:
                 (memory_id, text, pattern, metadata, tags, expires_at,
                  created_at, last_accessed_at, access_count) = record
+                importance = 0.5
+            elif len(record) == 10:
+                (memory_id, text, pattern, metadata, tags, expires_at,
+                 created_at, last_accessed_at, access_count, importance) = record
             else:
                 raise MemorySystemError("invalid persisted memory record")
             if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id <= previous_id:
@@ -222,6 +240,7 @@ class MemorySystem:
             if isinstance(access_count, bool) or not isinstance(access_count, int) or access_count < 0:
                 raise MemorySystemError("access_count must be a non-negative integer")
             self._access_count[memory_id] = access_count
+            self._importance[memory_id] = _normalize_importance(importance)
             previous_id = memory_id
         restored_next_id = previous_id + 1 if next_memory_id is None else next_memory_id
         if isinstance(restored_next_id, bool) or not isinstance(restored_next_id, int) or restored_next_id <= previous_id:
@@ -263,7 +282,7 @@ class MemorySystem:
         return [
             (mid, self._texts[mid], self._patterns[mid], self._metadata[mid],
              self._tags[mid], self._expires_at[mid], self._created_at[mid],
-             self._last_accessed_at[mid], self._access_count[mid])
+             self._last_accessed_at[mid], self._access_count[mid], self._importance[mid])
             for mid in sorted(self._texts)
         ]
 
@@ -319,19 +338,22 @@ class MemorySystem:
             memory_id, self._texts[memory_id], pattern,
             _normalize_metadata(self._metadata[memory_id]), self._tags[memory_id],
             self._expires_at[memory_id], self._created_at[memory_id],
-            self._last_accessed_at[memory_id], self._access_count[memory_id]
+            self._last_accessed_at[memory_id], self._access_count[memory_id],
+            self._importance[memory_id]
         )
 
     def store(
         self, text: str, *, metadata: Mapping[str, Any] | None = None,
         tags: Sequence[str] | None = None, ttl_seconds: int | float | None = None,
-        expires_at: int | float | None = None
+        expires_at: int | float | None = None,
+        importance: int | float = 0.5,
     ) -> StoredMemory:
-        """Store text with optional TTL or absolute Unix expiration."""
+        """Store text with optional expiration and a 0-to-1 importance score."""
         if ttl_seconds is not None and expires_at is not None:
             raise MemorySystemError("provide either ttl_seconds or expires_at, not both")
         normalized_metadata = _normalize_metadata(metadata)
         normalized_tags = _normalize_tags(tags)
+        normalized_importance = _normalize_importance(importance)
         expiry = (_expiration_from_ttl(ttl_seconds, self._clock())
                   if ttl_seconds is not None else _normalize_expiration(expires_at))
         try:
@@ -349,13 +371,14 @@ class MemorySystem:
         self._created_at[memory_id] = self._clock()
         self._last_accessed_at[memory_id] = None
         self._access_count[memory_id] = 0
+        self._importance[memory_id] = normalized_importance
         self._next_memory_id += 1
         try:
             self._refresh_active_memories()
             self._persist()
         except MemorySystemError:
             for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
-                            self._created_at, self._last_accessed_at, self._access_count):
+                            self._created_at, self._last_accessed_at, self._access_count, self._importance):
                 mapping.pop(memory_id, None)
             self._next_memory_id = old_next
             self._refresh_active_memories()
@@ -506,8 +529,9 @@ class MemorySystem:
         tags: Sequence[str] | None = None,
         expires_at: int | float | None = None,
         preserve_expiration: bool = True,
+        importance: int | float | None = None,
     ) -> StoredMemory:
-        """Update a memory; omitted fields are preserved and explicit null clears expiry."""
+        """Update a memory; omitted fields, including importance, are preserved."""
         self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int):
             raise MemorySystemError("memory_id must be an integer")
@@ -516,6 +540,7 @@ class MemorySystem:
         new_metadata = self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata)
         new_tags = self._tags[memory_id] if tags is None else _normalize_tags(tags)
         new_expiry = self._expires_at[memory_id] if preserve_expiration else _normalize_expiration(expires_at)
+        new_importance = self._importance[memory_id] if importance is None else _normalize_importance(importance)
         try:
             normalized = normalize_text(text)
             pattern = self._encode_text(normalized)
@@ -523,12 +548,13 @@ class MemorySystem:
             raise MemorySystemError(str(exc)) from exc
         old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
                dict(self._tags), dict(self._expires_at), dict(self._created_at),
-               dict(self._last_accessed_at), dict(self._access_count), dict(self._relationships))
+               dict(self._last_accessed_at), dict(self._access_count), dict(self._importance), dict(self._relationships))
         self._patterns[memory_id] = pattern
         self._texts[memory_id] = normalized
         self._metadata[memory_id] = new_metadata
         self._tags[memory_id] = new_tags
         self._expires_at[memory_id] = new_expiry
+        self._importance[memory_id] = new_importance
         # Creation and usage statistics describe the memory identity, not its current text.
         try:
             self._refresh_active_memories()
@@ -536,7 +562,7 @@ class MemorySystem:
         except MemorySystemError:
             (self._patterns, self._texts, self._metadata,
              self._tags, self._expires_at, self._created_at,
-             self._last_accessed_at, self._access_count, self._relationships) = old
+             self._last_accessed_at, self._access_count, self._importance, self._relationships) = old
             self._refresh_active_memories()
             raise
         return self._snapshot(memory_id, pattern)
@@ -719,8 +745,9 @@ class MemorySystem:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         return self._snapshot(memory_id, self._patterns[memory_id])
 
-    def list_memories(self, *, tag: str | None = None) -> tuple[StoredMemory, ...]:
-        """List unexpired memories; tag matching is exact and case-insensitive."""
+    def list_memories(self, *, tag: str | None = None, sort_by: str | None = None,
+                      order: str = "desc") -> tuple[StoredMemory, ...]:
+        """List unexpired memories, optionally sorted by importance."""
         self._refresh_active_memories()
         normalized_tag = None
         if tag is not None:
@@ -732,6 +759,18 @@ class MemorySystem:
         if normalized_tag is not None:
             records = tuple(item for item in records
                             if normalized_tag in {t.casefold() for t in item.tags})
+        if sort_by is not None:
+            if sort_by != "importance":
+                raise MemorySystemError("sort_by must be 'importance' or null")
+            if order not in {"asc", "desc"}:
+                raise MemorySystemError("order must be 'asc' or 'desc'")
+            records = tuple(sorted(
+                records,
+                key=lambda item: ((item.importance if order == "asc" else -item.importance),
+                                  item.memory_id),
+            ))
+        elif order != "desc":
+            raise MemorySystemError("order can only be set when sort_by='importance'")
         return records
 
     def search_memories(self, query: str, *, tag: str | None = None) -> tuple[StoredMemory, ...]:
