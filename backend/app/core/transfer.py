@@ -222,6 +222,8 @@ def import_memory_data(
             continue
         target_id = source_id
         if source_id in memory_collisions and on_conflict == "remap":
+            while next_memory_id in existing_memory_ids or next_memory_id in incoming_memory_ids or next_memory_id in memory_id_map.values():
+                next_memory_id += 1
             target_id = next_memory_id
             next_memory_id += 1
         else:
@@ -231,6 +233,7 @@ def import_memory_data(
 
     next_relationship_id = memory._next_relationship_id
     planned_edges = []
+    existing_edge_keys = {(edge.source_memory_id, edge.target_memory_id, edge.relationship_type) for edge in memory._relationships.values()}
     skipped_relationships = 0
     remapped_relationship_ids: dict[int, int] = {}
     for relationship_id, source, target, kind, created_at in edges:
@@ -240,8 +243,14 @@ def import_memory_data(
         if relationship_id in relationship_collisions and on_conflict == "skip":
             skipped_relationships += 1
             continue
+        mapped_edge_key = (memory_id_map[source], memory_id_map[target], kind)
+        if mapped_edge_key in existing_edge_keys:
+            skipped_relationships += 1
+            continue
         target_relationship_id = relationship_id
         if relationship_id in relationship_collisions and on_conflict == "remap":
+            while next_relationship_id in existing_relationship_ids or next_relationship_id in incoming_relationship_ids or next_relationship_id in remapped_relationship_ids.values():
+                next_relationship_id += 1
             target_relationship_id = next_relationship_id
             next_relationship_id += 1
             remapped_relationship_ids[relationship_id] = target_relationship_id
@@ -250,6 +259,7 @@ def import_memory_data(
         planned_edges.append((
             target_relationship_id, memory_id_map[source], memory_id_map[target], kind, created_at
         ))
+        existing_edge_keys.add(mapped_edge_key)
 
     result = ImportResult(
         imported_memories=len(planned_records),
