@@ -88,6 +88,16 @@ class StoredMemory:
 
 
 @dataclass(frozen=True)
+class MemoryRelationship:
+    """Immutable directed edge between two stored memories."""
+    relationship_id: int
+    source_memory_id: int
+    target_memory_id: int
+    relationship_type: str
+    created_at: float
+
+
+@dataclass(frozen=True)
 class MemoryRetrievalResult:
     """Recall outcome and IDs whose stored vectors exactly match the result."""
     retrieval: RetrievalResult
@@ -107,9 +117,9 @@ class MemorySystem:
         self._store: SQLiteMemoryStore | None = None
         try:
             self._store = SQLiteMemoryStore(database_path) if database_path is not None else None
-            persisted_size, next_memory_id, records = (None, 1, [])
+            persisted_size, next_memory_id, records, relationships = (None, 1, [], [])
             if self._store is not None:
-                persisted_size, next_memory_id, records = self._store.load()
+                persisted_size, next_memory_id, records, relationships = self._store.load()
             if persisted_size is not None and persisted_size != vector_size:
                 raise MemorySystemError(
                     f"database vector_size is {persisted_size}, not {vector_size}"
@@ -124,7 +134,10 @@ class MemorySystem:
             self._last_accessed_at: dict[int, float | None] = {}
             self._access_count: dict[int, int] = {}
             self._patterns: dict[int, tuple[int, ...]] = {}
+            self._relationships: dict[int, MemoryRelationship] = {}
+            self._next_relationship_id = 1
             self._restore_records(records, next_memory_id)
+            self._restore_relationships(relationships)
             self._refresh_active_memories()
             if self._store is not None and persisted_size is None:
                 self._persist()
@@ -178,6 +191,22 @@ class MemorySystem:
             raise MemorySystemError("next_memory_id must be greater than every stored memory ID")
         self._next_memory_id = restored_next_id
 
+    def _restore_relationships(self, relationships) -> None:
+        for relationship_id, source, target, kind, created_at in relationships:
+            if source not in self._patterns or target not in self._patterns:
+                raise MemorySystemError("persisted relationship references an unknown memory")
+            self._relationships[relationship_id] = MemoryRelationship(
+                relationship_id, source, target, kind, float(created_at)
+            )
+        self._next_relationship_id = max(self._relationships, default=0) + 1
+
+    def _all_relationship_records(self):
+        return [
+            (edge.relationship_id, edge.source_memory_id, edge.target_memory_id,
+             edge.relationship_type, edge.created_at)
+            for edge in sorted(self._relationships.values(), key=lambda item: item.relationship_id)
+        ]
+
     def _all_records(self):
         return [
             (mid, self._texts[mid], self._patterns[mid], self._metadata[mid],
@@ -189,7 +218,7 @@ class MemorySystem:
     def _persist(self) -> None:
         if self._store is not None:
             try:
-                self._store.save_state(self.vector_size, self._next_memory_id, self._all_records())
+                self._store.save_state(self.vector_size, self._next_memory_id, self._all_records(), self._all_relationship_records())
             except Exception as exc:
                 raise MemorySystemError(str(exc)) from exc
 
@@ -338,6 +367,72 @@ class MemorySystem:
             raise
         return self._snapshot(memory_id, pattern)
 
+    def create_relationship(self, source_memory_id: int, target_memory_id: int,
+                            relationship_type: str = "related_to") -> MemoryRelationship:
+        """Create a directed typed edge. Repeating an identical edge is idempotent."""
+        self._refresh_active_memories()
+        for field, value in (("source_memory_id", source_memory_id),
+                             ("target_memory_id", target_memory_id)):
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise MemorySystemError(f"{field} must be a positive integer")
+            if value not in self._patterns or self._is_expired(value):
+                raise MemorySystemError(f"unknown memory_id: {value}")
+        if source_memory_id == target_memory_id:
+            raise MemorySystemError("a memory cannot be related to itself")
+        if not isinstance(relationship_type, str):
+            raise MemorySystemError("relationship_type must be a supported string")
+        kind = relationship_type.strip().lower()
+        if kind not in {"related_to", "supports", "contradicts"}:
+            raise MemorySystemError("relationship_type must be one of: related_to, supports, contradicts")
+        for edge in self._relationships.values():
+            if (edge.source_memory_id == source_memory_id and
+                    edge.target_memory_id == target_memory_id and
+                    edge.relationship_type == kind):
+                return edge
+        relationship_id = self._next_relationship_id
+        edge = MemoryRelationship(relationship_id, source_memory_id, target_memory_id,
+                                  kind, self._clock())
+        self._relationships[relationship_id] = edge
+        self._next_relationship_id += 1
+        try:
+            self._persist()
+        except MemorySystemError:
+            self._relationships.pop(relationship_id, None)
+            self._next_relationship_id = relationship_id
+            raise
+        return edge
+
+    def list_relationships(self, memory_id: int | None = None) -> tuple[MemoryRelationship, ...]:
+        """List directed edges, optionally incident to a memory."""
+        self._refresh_active_memories()
+        if memory_id is not None:
+            if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id <= 0:
+                raise MemorySystemError("memory_id must be a positive integer")
+            if memory_id not in self._patterns or self._is_expired(memory_id):
+                raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        now = self._clock()
+        edges = tuple(edge for edge in sorted(self._relationships.values(),
+                                              key=lambda item: item.relationship_id)
+                      if not self._is_expired(edge.source_memory_id, now)
+                      and not self._is_expired(edge.target_memory_id, now))
+        if memory_id is not None:
+            edges = tuple(edge for edge in edges if memory_id in
+                          (edge.source_memory_id, edge.target_memory_id))
+        return edges
+
+    def delete_relationship(self, relationship_id: int) -> None:
+        """Delete one relationship edge."""
+        if isinstance(relationship_id, bool) or not isinstance(relationship_id, int) or relationship_id <= 0:
+            raise MemorySystemError(f"unknown relationship_id: {relationship_id}")
+        edge = self._relationships.pop(relationship_id, None)
+        if edge is None:
+            raise MemorySystemError(f"unknown relationship_id: {relationship_id}")
+        try:
+            self._persist()
+        except MemorySystemError:
+            self._relationships[relationship_id] = edge
+            raise
+
     def forget(self, memory_id: int) -> None:
         self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int):
@@ -346,17 +441,21 @@ class MemorySystem:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
                dict(self._tags), dict(self._expires_at), dict(self._created_at),
-               dict(self._last_accessed_at), dict(self._access_count))
+               dict(self._last_accessed_at), dict(self._access_count), dict(self._relationships))
+        old_relationship_next = self._next_relationship_id
         for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
                         self._created_at, self._last_accessed_at, self._access_count):
             mapping.pop(memory_id)
+        self._relationships = {rid: edge for rid, edge in self._relationships.items()
+                               if memory_id not in (edge.source_memory_id, edge.target_memory_id)}
         try:
             self._refresh_active_memories()
             self._persist()
         except MemorySystemError:
             (self._patterns, self._texts, self._metadata,
              self._tags, self._expires_at, self._created_at,
-             self._last_accessed_at, self._access_count) = old
+             self._last_accessed_at, self._access_count, self._relationships) = old
+            self._next_relationship_id = old_relationship_next
             self._refresh_active_memories()
             raise
 
