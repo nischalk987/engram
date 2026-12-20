@@ -119,7 +119,12 @@ class MemorySystem:
             self._store = SQLiteMemoryStore(database_path) if database_path is not None else None
             persisted_size, next_memory_id, records, relationships = (None, 1, [], [])
             if self._store is not None:
-                persisted_size, next_memory_id, records, relationships = self._store.load()
+                loaded = self._store.load()
+                if len(loaded) == 3:
+                    persisted_size, next_memory_id, records = loaded
+                    relationships = []
+                else:
+                    persisted_size, next_memory_id, records, relationships = loaded
             if persisted_size is not None and persisted_size != vector_size:
                 raise MemorySystemError(
                     f"database vector_size is {persisted_size}, not {vector_size}"
@@ -193,6 +198,9 @@ class MemorySystem:
 
     def _restore_relationships(self, relationships) -> None:
         for relationship_id, source, target, kind, created_at in relationships:
+            if (isinstance(relationship_id, bool) or not isinstance(relationship_id, int)
+                    or relationship_id <= 0 or relationship_id in self._relationships):
+                raise MemorySystemError("invalid persisted relationship ID")
             if source not in self._patterns or target not in self._patterns:
                 raise MemorySystemError("persisted relationship references an unknown memory")
             self._relationships[relationship_id] = MemoryRelationship(
