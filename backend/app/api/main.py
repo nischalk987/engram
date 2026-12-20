@@ -364,11 +364,6 @@ def create_app(
     @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"], dependencies=memory_auth)
     def forget_memory(memory_id: int, memory: MemorySystem = Depends(get_memory_system)) -> ForgetMemoryResponse:
         memory.forget(memory_id)
-        return DeleteRelationshipResponse(relationship_id=relationship_id, deleted=True)
-
-    @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"], dependencies=memory_auth)
-    def forget_memory(memory_id: int, memory: MemorySystem = Depends(get_memory_system)) -> ForgetMemoryResponse:
-        memory.forget(memory_id)
         return ForgetMemoryResponse(memory_id=memory_id, forgotten=True)
 
     return app
