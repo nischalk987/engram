@@ -357,7 +357,7 @@ class MemorySystem:
             raise MemorySystemError(str(exc)) from exc
         old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
                dict(self._tags), dict(self._expires_at), dict(self._created_at),
-               dict(self._last_accessed_at), dict(self._access_count))
+               dict(self._last_accessed_at), dict(self._access_count), dict(self._relationships))
         self._patterns[memory_id] = pattern
         self._texts[memory_id] = normalized
         self._metadata[memory_id] = new_metadata
@@ -370,7 +370,7 @@ class MemorySystem:
         except MemorySystemError:
             (self._patterns, self._texts, self._metadata,
              self._tags, self._expires_at, self._created_at,
-             self._last_accessed_at, self._access_count) = old
+             self._last_accessed_at, self._access_count, self._relationships) = old
             self._refresh_active_memories()
             raise
         return self._snapshot(memory_id, pattern)
