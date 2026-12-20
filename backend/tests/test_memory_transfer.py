@@ -79,6 +79,18 @@ class MemoryTransferTests(unittest.TestCase):
         finally:
             target.close()
 
+    def test_duplicate_relationship_ids_fail_without_partial_writes(self):
+        document = export_memory_data(self.source)
+        document["relationships"].append(dict(document["relationships"][0]))
+        target = MemorySystem(vector_size=16)
+        try:
+            with self.assertRaises(MemoryTransferError):
+                import_memory_data(target, document)
+            self.assertEqual(target.memory_count, 0)
+            self.assertEqual(target.list_relationships(), ())
+        finally:
+            target.close()
+
     def test_malformed_document_and_unknown_version_are_rejected(self):
         target = MemorySystem(vector_size=16)
         try:
