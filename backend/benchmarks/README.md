@@ -14,9 +14,10 @@ Datasets are versioned JSON documents with:
 
 Only synthetic or appropriately licensed examples may be committed. Never
 export real ENGRAM memory stores, user queries, personal data, credentials, or
-private metadata into benchmark fixtures. The included v1 dataset is small and
-illustrative; its labels are not independently reviewed and must not be used
-to claim production retrieval quality.
+private metadata into benchmark fixtures. The included v1.1 dataset adds same-domain hard negatives and paraphrased
+queries so that retrieval configurations have a more meaningful ranking task.
+Its labels are still hand-authored and not independently reviewed; do not use
+it to claim production retrieval quality.
 
 ## Run
 
@@ -45,7 +46,9 @@ semantic retrieval results.
 
 For every configuration the JSON report includes macro precision@k and
 recall@k, mean reciprocal rank, top-1 accuracy, per-query outcomes, and
-latency mean/median/p95. The associative baseline uses semantic weight 0 and
+latency mean/median/p95. It also records each returned candidate's semantic,
+associative, and combined scores. Each hybrid configuration reports how many
+full rankings and top-1 results changed relative to the associative baseline. The associative baseline uses semantic weight 0 and
 associative weight 1. Other configurations vary semantic weight while keeping
 the same stored-memory snapshot and provider. Stable fixture keys are reported
 instead of process-local memory IDs.
@@ -71,6 +74,10 @@ python -m unittest discover -s tests -p test_benchmark_metrics.py -v
 ```
 
 For a complete benchmark run, compare the JSON files produced on the same
-machine, with the same dataset, provider/model version, seed, and configuration.
+machine, with the same dataset, provider/model version, seed, and configuration. Inspect
+`candidate_scores` and `comparison_to_associative_baseline` before concluding
+that a weight change improved retrieval; identical aggregate metrics can hide
+ranking changes below the metric cutoff, while identical rankings indicate the
+current fixture/provider did not distinguish those configurations.
 Do not interpret changed runtime IDs as regressions; the runner maps them back
 to stable dataset IDs before calculating metrics.
