@@ -12,12 +12,57 @@ class MemoryApiTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.database = os.path.join(self.temp_dir.name, "api.sqlite3")
-        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.api_key = "test-only-api-key"
+        self.headers = {"Authorization": f"Bearer {self.api_key}"}
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key), headers=self.headers)
         self.client.__enter__()
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
         self.temp_dir.cleanup()
+
+
+    def test_memory_endpoints_reject_missing_and_invalid_credentials(self):
+        unauthenticated = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key
+        ))
+        with unauthenticated:
+            self.assertEqual(unauthenticated.get("/memories").status_code, 401)
+            self.assertEqual(unauthenticated.post("/memories", json={"text": "blocked"}).status_code, 401)
+        invalid = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key
+        ), headers={"Authorization": "Bearer wrong-key"})
+        with invalid:
+            response = invalid.get("/memories")
+            self.assertEqual(response.status_code, 401)
+            self.assertNotIn(self.api_key, response.text)
+
+    def test_valid_credentials_allow_memory_operations(self):
+        response = self.client.post("/memories", json={"text": "authenticated"})
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.client.get("/memories").status_code, 200)
+
+    def test_health_access_can_be_public_or_protected(self):
+        public_client = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key,
+            protect_health=False,
+        ))
+        with public_client:
+            self.assertEqual(public_client.get("/health").status_code, 200)
+        protected_client = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key,
+            protect_health=True,
+        ))
+        with protected_client:
+            self.assertEqual(protected_client.get("/health").status_code, 401)
+            self.assertEqual(protected_client.get("/health", headers=self.headers).status_code, 200)
+
+    def test_memory_endpoints_fail_closed_when_api_key_is_not_configured(self):
+        client = TestClient(create_app(database_path=self.database, vector_size=32))
+        with client:
+            response = client.get("/memories")
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("Bearer", response.text)
 
     def test_health_reports_empty_memory_system(self):
         response = self.client.get("/health")
@@ -134,7 +179,7 @@ class MemoryApiTests(unittest.TestCase):
     def test_search_uses_current_sqlite_state_after_restart(self):
         stored = self.client.post("/memories", json={"text": "persistent searchable note"}).json()
         self.client.__exit__(None, None, None)
-        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key), headers=self.headers)
         self.client.__enter__()
         response = self.client.get("/memories/search", params={"q": "SEARCHABLE"})
         self.assertEqual(response.status_code, 200)
@@ -175,7 +220,7 @@ class MemoryApiTests(unittest.TestCase):
         response = self.client.put(f"/memories/{stored['memory_id']}", json={"text": "new persistent text"})
         self.assertEqual(response.status_code, 200)
         self.client.__exit__(None, None, None)
-        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key), headers=self.headers)
         self.client.__enter__()
         items = self.client.get("/memories").json()["items"]
         self.assertEqual(items[0]["text"], "new persistent text")
@@ -224,8 +269,8 @@ class MemoryApiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             client = TestClient(create_app(
                 database_path=os.path.join(directory, "hybrid.sqlite3"),
-                embedding_provider=FakeProvider(),
-            ))
+                embedding_provider=FakeProvider(), api_key="test-only-api-key",
+            ), headers={"Authorization": "Bearer test-only-api-key"})
             with client:
                 closest = client.post("/memories", json={"text": "closest"}).json()
                 client.post("/memories", json={"text": "opposite"})
@@ -409,7 +454,7 @@ class MemoryApiTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             database = os.path.join(directory, "provider.sqlite3")
-            client = TestClient(create_app(database_path=database, embedding_provider=FakeProvider()))
+            client = TestClient(create_app(database_path=database, embedding_provider=FakeProvider(), api_key="test-only-api-key"), headers={"Authorization": "Bearer test-only-api-key"})
             with client:
                 response = client.post("/memories", json={"text": "semantic api"})
                 self.assertEqual(response.status_code, 201)
