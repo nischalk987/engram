@@ -82,3 +82,16 @@ and ascending memory ID for deterministic ties. The original associative
 `POST /memories/retrieve` endpoint is unchanged. For meaningful semantic
 scores, configure the optional Sentence Transformers provider; the default
 hash provider is deterministic but its cosine scores do not represent meaning.
+
+
+### Policy-driven consolidation
+
+Use `ConsolidationPolicy` to configure minimum access count, minimum age,
+maximum batch size, and replay repetitions. Call
+`ConsolidationEngine.consolidate_eligible(memory.list_memories(), policy,
+reason="...")` to run deterministically. The result includes the run ID,
+timestamp, policy name, reason, selected memory IDs, and update counts.
+Empty eligible batches are no-ops. If any learning update fails, weights and
+pattern count are rolled back. To schedule execution, inject an application
+adapter implementing `schedule(callback)`; ENGRAM provides no background
+scheduler. See the Unified Memory Pipeline documentation.
