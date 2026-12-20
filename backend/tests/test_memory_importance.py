@@ -129,7 +129,17 @@ class MemoryImportanceApiTests(unittest.TestCase):
     def test_api_rejects_invalid_importance(self):
         for value in (-0.1, 1.1, True, "high", float("nan"), float("inf")):
             with self.subTest(value=value):
-                response = self.client.post("/memories", json={"text": "invalid", "importance": value})
+                if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+                    # httpx's json= encoder rejects non-finite floats before the request
+                    # reaches the API. Send the JSON token directly to exercise validation.
+                    token = "NaN" if value != value else ("Infinity" if value > 0 else "-Infinity")
+                    response = self.client.post(
+                        "/memories",
+                        content='{"text":"invalid","importance":' + token + '}',
+                        headers={"content-type": "application/json"},
+                    )
+                else:
+                    response = self.client.post("/memories", json={"text": "invalid", "importance": value})
                 self.assertEqual(response.status_code, 422)
 
     def test_list_can_sort_by_importance_in_both_directions(self):
