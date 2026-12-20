@@ -84,3 +84,16 @@ optionally `ENGRAM_EMBEDDING_MODEL`. Keep the same provider/model and
 dimension when reopening a database. Changing model or dimension can make
 existing patterns incompatible; use a new database or re-embed all records
 through a dedicated migration before switching production data.
+
+
+## Hybrid retrieval scoring
+
+Hybrid retrieval combines a full-precision embedding-provider cosine score
+with an associative score from the bipolar Hopfield patterns. Cosine similarity
+is mapped to [0, 1]; associative similarity is the fraction of equal bits
+between the stored pattern and the recalled query pattern. The combined score
+is the weighted sum of these scores. Weights must be non-negative and sum to
+one (default: 0.5 semantic / 0.5 associative). The hash provider is retained
+as the offline default, but hash-vector cosine similarity is not semantic;
+configure the optional Sentence Transformers provider when semantic ranking
+is required.
