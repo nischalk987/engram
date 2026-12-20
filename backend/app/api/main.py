@@ -13,7 +13,8 @@ from app.core import MemorySystem, MemorySystemError
 from .schemas import (
     ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
     MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
-    StoreMemoryRequest, UpdateMemoryRequest,
+    StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
+    MemoryRelationshipResponse, MemoryRelationshipListResponse, DeleteRelationshipResponse,
 )
 
 
@@ -121,6 +122,33 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
                                        matching_memory_ids=list(result.matching_memory_ids),
                                        iterations=result.retrieval.iterations,
                                        converged=result.retrieval.converged)
+
+    @app.post("/memories/relationships", response_model=MemoryRelationshipResponse,
+              status_code=201, tags=["relationships"])
+    def create_relationship(payload: CreateRelationshipRequest,
+                            memory: MemorySystem = Depends(get_memory_system)) -> MemoryRelationshipResponse:
+        edge = memory.create_relationship(payload.source_memory_id, payload.target_memory_id,
+                                          payload.relationship_type)
+        return MemoryRelationshipResponse(**edge.__dict__)
+
+    @app.get("/memories/relationships", response_model=MemoryRelationshipListResponse,
+             tags=["relationships"])
+    def list_relationships(
+        memory_id: int | None = Query(default=None, gt=0),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> MemoryRelationshipListResponse:
+        edges = memory.list_relationships(memory_id)
+        return MemoryRelationshipListResponse(
+            items=[MemoryRelationshipResponse(**edge.__dict__) for edge in edges],
+            total=len(edges),
+        )
+
+    @app.delete("/memories/relationships/{relationship_id}",
+                response_model=DeleteRelationshipResponse, tags=["relationships"])
+    def delete_relationship(relationship_id: int,
+                            memory: MemorySystem = Depends(get_memory_system)) -> DeleteRelationshipResponse:
+        memory.delete_relationship(relationship_id)
+        return DeleteRelationshipResponse(relationship_id=relationship_id, deleted=True)
 
     @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"])
     def forget_memory(memory_id: int, memory: MemorySystem = Depends(get_memory_system)) -> ForgetMemoryResponse:
