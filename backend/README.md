@@ -19,6 +19,13 @@ uvicorn app.api.main:app --reload
 
 The API persists data in `data/engram.sqlite3` by default. Configure it with
 `ENGRAM_DATABASE_PATH` and `ENGRAM_VECTOR_SIZE` (default: `256`).
+The default `ENGRAM_EMBEDDING_PROVIDER=hash` keeps encoding offline and deterministic.
+For optional local semantic embeddings, install `sentence-transformers` and set
+`ENGRAM_EMBEDDING_PROVIDER=sentence-transformers`; optionally set
+`ENGRAM_EMBEDDING_MODEL` (default: `sentence-transformers/all-MiniLM-L6-v2`).
+The semantic model determines the vector dimension. Existing SQLite databases
+must be opened with the same vector dimension; changing models or dimensions
+requires a new database or an explicit future re-embedding migration.
 The parent directory is created automatically. API docs:
 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
@@ -44,8 +51,7 @@ the filtered count before pagination.
 When updating, omitted `metadata` and `tags` preserve the current values.
 Supplying either field replaces that field; an empty object or array clears it.
 Old SQLite databases are migrated in place and existing memories receive
-empty metadata and tags. The hash-based encoder and associative recall are
-unchanged; this is organizational metadata, not semantic retrieval.
+empty metadata and tags. The default hash encoder remains unchanged. An optional semantic provider can produce dense embeddings, which ENGRAM validates and binarizes for the current Hopfield associative-recall engine. This is semantic-informed associative recall, not a general cosine-similarity vector index.
 
 ## Run tests
 
