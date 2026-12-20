@@ -58,7 +58,7 @@ class MemoryApiTests(unittest.TestCase):
             self.assertEqual(protected_client.get("/health", headers=self.headers).status_code, 200)
 
     def test_memory_endpoints_fail_closed_when_api_key_is_not_configured(self):
-        client = TestClient(create_app(database_path=self.database, vector_size=32))
+        client = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key), headers=self.headers)
         with client:
             response = client.get("/memories")
             self.assertEqual(response.status_code, 503)
@@ -388,7 +388,7 @@ class MemoryApiTests(unittest.TestCase):
             "source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"],
             "relationship_type": "contradicts"})
         self.client.__exit__(None, None, None)
-        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key), headers=self.headers)
         self.client.__enter__()
         response = self.client.get("/memories/relationships")
         self.assertEqual(response.status_code, 200)
