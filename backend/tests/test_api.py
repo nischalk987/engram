@@ -77,6 +77,9 @@ class MemoryApiTests(unittest.TestCase):
             def execute(self, statement):
                 raise RuntimeError("database unavailable")
 
+            def close(self):
+                pass
+
         self.client.app.state.memory_system._store._connection = BrokenConnection()
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
