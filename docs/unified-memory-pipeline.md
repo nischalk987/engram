@@ -22,12 +22,16 @@ instance when finished. See [SQLite persistence](sqlite-persistence.md).
 - `store(text)`: normalize and encode text, then learn its bipolar pattern.
 - `retrieve(query_pattern, max_iterations=20)`: recall from a supplied bipolar vector.
 - `retrieve_text(text, max_iterations=20)`: encode text and use it as a cue.
-- `forget(memory_id)`: remove one memory and rebuild association weights.
+- `forget(memory_id)`: remove one memory, its incoming/outgoing links, and rebuild association weights.
+- `create_relationship(source_id, target_id, relationship_type='related_to')`: create a directed typed edge.
+- `list_relationships(memory_id=None)` / `delete_relationship(relationship_id)`: inspect or remove graph edges.
 - `get_memory` / `list_memories()`: immutable snapshots.
 - `memory_count`: active record count; `get_weights()`: defensive matrix copy.
 
 Invalid operations raise `MemorySystemError`. IDs are monotonically increasing.
 Retrieval before the first store is rejected.
+
+See [Memory Relationships](memory-relationships.md) for edge direction, supported types, persistence, and HTTP usage.
 
 ## Limitations
 
