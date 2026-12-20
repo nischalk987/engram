@@ -30,7 +30,10 @@ The parent directory is created automatically. API docs:
 - `GET /memories/search?q=project&limit=20&offset=0&tag=project`: case-insensitive text substring search with optional tag filter.
 - `PUT /memories/{memory_id}`: update text and optionally replace metadata and/or tags.
 - `POST /memories/retrieve`: associative recall; each matching memory returned increments `access_count` and updates `last_accessed_at`.
-- `DELETE /memories/{memory_id}`: forget a memory.
+- `DELETE /memories/{memory_id}`: forget a memory and its relationship edges.
+- `POST /memories/relationships`: create an idempotent directed typed relationship.
+- `GET /memories/relationships?memory_id=1`: list all relationships or those incident to one memory.
+- `DELETE /memories/relationships/{relationship_id}`: delete a relationship.
 
 Metadata must be a JSON object containing JSON-compatible values. Tags are
 trimmed, must be non-empty strings, and are deduplicated case-insensitively
@@ -51,3 +54,5 @@ From this directory:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+Relationships are directed and typed (`related_to`, `supports`, `contradicts`). Repeating the same `(source, target, type)` link returns the existing edge. Forgetting either endpoint removes all incoming and outgoing links.
