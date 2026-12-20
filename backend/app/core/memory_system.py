@@ -218,7 +218,10 @@ class MemorySystem:
             self._relationships[relationship_id] = MemoryRelationship(
                 relationship_id, source, target, kind, float(created_at)
             )
-        self._next_relationship_id = max(self._relationships, default=0) + 1
+        # Preserve consumed IDs even after the newest edge has been deleted.
+        self._next_relationship_id = max(
+            self._next_relationship_id, max(self._relationships, default=0) + 1
+        )
 
     def _all_relationship_records(self):
         return [
