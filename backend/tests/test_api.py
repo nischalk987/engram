@@ -462,5 +462,27 @@ class MemoryApiTests(unittest.TestCase):
                 self.assertEqual(response.json()["pattern"], [1, -1, 1, -1])
 
 
+    def test_request_correlation_id_is_returned_and_invalid_values_are_replaced(self):
+        response = self.client.get("/health", headers={"X-Request-ID": "trace-issue-41"})
+        self.assertEqual(response.headers["X-Request-ID"], "trace-issue-41")
+        invalid = self.client.get("/health", headers={"X-Request-ID": "bad request\\nforged"})
+        self.assertNotEqual(invalid.headers["X-Request-ID"], "bad request\\nforged")
+        self.assertNotIn("\\n", invalid.headers["X-Request-ID"])
+
+    def test_metrics_are_authenticated_and_expose_only_operational_counters(self):
+        self.client.post("/memories", json={"text": "private memory text"})
+        response = self.client.get("/metrics")
+        self.assertEqual(response.status_code, 200)
+        metrics = response.json()
+        self.assertGreaterEqual(metrics["requests_total"], 1)
+        self.assertGreaterEqual(metrics["storage_operations_total"], 1)
+        self.assertNotIn("private memory text", response.text)
+        unauthenticated = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key
+        ))
+        with unauthenticated:
+            self.assertEqual(unauthenticated.get("/metrics").status_code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()
