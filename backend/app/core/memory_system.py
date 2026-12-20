@@ -200,12 +200,21 @@ class MemorySystem:
         self._next_memory_id = restored_next_id
 
     def _restore_relationships(self, relationships) -> None:
+        seen: set[tuple[int, int, str]] = set()
         for relationship_id, source, target, kind, created_at in relationships:
             if (isinstance(relationship_id, bool) or not isinstance(relationship_id, int)
                     or relationship_id <= 0 or relationship_id in self._relationships):
                 raise MemorySystemError("invalid persisted relationship ID")
-            if source not in self._patterns or target not in self._patterns:
+            if (isinstance(source, bool) or not isinstance(source, int)
+                    or isinstance(target, bool) or not isinstance(target, int)
+                    or source not in self._patterns or target not in self._patterns):
                 raise MemorySystemError("persisted relationship references an unknown memory")
+            if source == target or kind not in {"related_to", "supports", "contradicts"}:
+                raise MemorySystemError("invalid persisted memory relationship")
+            key = (source, target, kind)
+            if key in seen:
+                raise MemorySystemError("duplicate persisted memory relationship")
+            seen.add(key)
             self._relationships[relationship_id] = MemoryRelationship(
                 relationship_id, source, target, kind, float(created_at)
             )
