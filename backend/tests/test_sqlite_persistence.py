@@ -145,5 +145,41 @@ class SQLitePersistenceTests(unittest.TestCase):
             MemorySystem(vector_size=8, database_path=self.database)
 
 
+    def test_relationship_ids_and_edges_survive_restart_memory_updates_and_deletion(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        a = first.store("relationship source")
+        b = first.store("relationship target")
+        edge = first.create_relationship(a.memory_id, b.memory_id, "supports")
+        first.update(a.memory_id, "updated relationship source")
+        first.close()
+
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        restored = second.list_relationships()
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0].relationship_id, edge.relationship_id)
+        self.assertEqual(restored[0].source_memory_id, a.memory_id)
+        self.assertEqual(restored[0].target_memory_id, b.memory_id)
+        second.delete_relationship(edge.relationship_id)
+        second.close()
+
+        third = MemorySystem(vector_size=16, database_path=self.database)
+        newer = third.create_relationship(a.memory_id, b.memory_id, "supports")
+        self.assertGreater(newer.relationship_id, edge.relationship_id)
+        third.forget(b.memory_id)
+        self.assertEqual(third.list_relationships(), ())
+        third.close()
+
+    def test_failed_relationship_write_rolls_back_edge_and_id(self):
+        memory = MemorySystem(vector_size=8, database_path=self.database)
+        a, b = memory.store("source"), memory.store("target")
+        with patch.object(memory._store, "save_state", side_effect=RuntimeError("disk full")):
+            with self.assertRaises(MemorySystemError):
+                memory.create_relationship(a.memory_id, b.memory_id)
+        self.assertEqual(memory.list_relationships(), ())
+        edge = memory.create_relationship(a.memory_id, b.memory_id)
+        self.assertEqual(edge.relationship_id, 1)
+        memory.close()
+
+
 if __name__ == "__main__":
     unittest.main()
