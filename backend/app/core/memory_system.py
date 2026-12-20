@@ -60,7 +60,10 @@ def _expiration_from_ttl(ttl_seconds: int | float | None, now: float) -> float |
 def _normalize_importance(value: int | float) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise MemorySystemError("importance must be a finite number between 0 and 1")
-    result = float(value)
+    try:
+        result = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise MemorySystemError("importance must be a finite number between 0 and 1") from exc
     if not math.isfinite(result) or not 0.0 <= result <= 1.0:
         raise MemorySystemError("importance must be a finite number between 0 and 1")
     return result
