@@ -8,7 +8,8 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 
-from app.core import MemorySystem, MemorySystemError
+from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, MemorySystemError,
+                      create_embedding_provider)
 
 from .schemas import (
     ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
@@ -23,16 +24,58 @@ def _default_database_path() -> Path:
     return Path(os.getenv("ENGRAM_DATABASE_PATH", "data/engram.sqlite3")).expanduser()
 
 
-def create_app(*, database_path: str | Path | None = None, vector_size: int | None = None) -> FastAPI:
+def create_app(
+    *,
+    database_path: str | Path | None = None,
+    vector_size: int | None = None,
+    embedding_provider: EmbeddingProvider | None = None,
+) -> FastAPI:
     resolved_path = Path(database_path).expanduser() if database_path is not None else _default_database_path()
-    configured_size = vector_size if vector_size is not None else int(os.getenv("ENGRAM_VECTOR_SIZE", "256"))
+    try:
+        if embedding_provider is None:
+            provider_name = os.getenv("ENGRAM_EMBEDDING_PROVIDER", "hash")
+            if provider_name.strip().lower() in {"hash", "deterministic"}:
+                configured_size = vector_size if vector_size is not None else int(
+                    os.getenv("ENGRAM_VECTOR_SIZE", "256")
+                )
+                embedding_provider = create_embedding_provider(
+                    provider_name, dimension=configured_size
+                )
+            else:
+                embedding_provider = create_embedding_provider(
+                    provider_name,
+                    model_name=os.getenv(
+                        "ENGRAM_EMBEDDING_MODEL",
+                        "sentence-transformers/all-MiniLM-L6-v2",
+                    ),
+                )
+                configured_size = embedding_provider.dimension
+                configured_override = vector_size
+                env_size = os.getenv("ENGRAM_VECTOR_SIZE")
+                if configured_override is None and env_size is not None:
+                    configured_override = int(env_size)
+                if configured_override is not None and configured_override != configured_size:
+                    raise ValueError(
+                        f"ENGRAM_VECTOR_SIZE {configured_override} does not match "
+                        f"embedding provider dimension {configured_size}"
+                    )
+        else:
+            configured_size = embedding_provider.dimension
+            if vector_size is not None and vector_size != configured_size:
+                raise ValueError(
+                    f"vector_size {vector_size} does not match embedding provider dimension "
+                    f"{configured_size}"
+                )
+    except (EmbeddingProviderError, TypeError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
     if isinstance(configured_size, bool) or not isinstance(configured_size, int) or configured_size <= 0:
         raise ValueError("vector_size must be a positive integer")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         resolved_path.parent.mkdir(parents=True, exist_ok=True)
-        memory = MemorySystem(vector_size=configured_size, database_path=resolved_path)
+        memory = MemorySystem(vector_size=configured_size, database_path=resolved_path,
+                              embedding_provider=embedding_provider)
         app.state.memory_system = memory
         try:
             yield
@@ -41,7 +84,7 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
 
     app = FastAPI(
         title="ENGRAM API",
-        description="HTTP interface for ENGRAM's persistent associative memory system.",
+        description="HTTP interface for ENGRAM's persistent memory system with pluggable embedding providers.",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -160,6 +203,16 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
         relationship_type: list[str] | None = Query(default=None),
         memory: MemorySystem = Depends(get_memory_system),
     ) -> MemoryTraversalResponse:
+        if relationship_type is not None:
+            supported_types = {"related_to", "supports", "contradicts"}
+            normalized_types = [item.strip().lower() for item in relationship_type]
+            if any(item not in supported_types for item in normalized_types):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="relationship_type must contain only: related_to, supports, contradicts",
+                )
+            relationship_type = normalized_types
+
         results = memory.traverse_relationships(
             memory_id,
             direction=direction,

@@ -239,3 +239,54 @@ if __name__ == "__main__":
                          [b.memory_id, c.memory_id])
         self.assertEqual(system.traverse_relationships(
             a.memory_id, relationship_types=[]), ())
+
+
+
+class FakeEmbeddingProvider:
+    dimension = 4
+
+    def __init__(self, values=None, error=None):
+        self.values = [0.25, -0.5, 0.75, -1.0] if values is None else values
+        self.error = error
+        self.seen = []
+
+    def encode(self, text):
+        self.seen.append(text)
+        if self.error:
+            raise self.error
+        return self.values
+
+
+class EmbeddingProviderMemorySystemTests(unittest.TestCase):
+    def test_injected_provider_is_used_for_store_update_and_text_retrieval(self):
+        provider = FakeEmbeddingProvider()
+        system = MemorySystem(embedding_provider=provider)
+        stored = system.store("  Semantic Memory  ")
+        self.assertEqual(stored.pattern, (1, -1, 1, -1))
+        self.assertEqual(provider.seen, ["Semantic Memory"])
+        updated = system.update(stored.memory_id, "updated semantic memory")
+        self.assertEqual(updated.pattern, (1, -1, 1, -1))
+        system.retrieve_text("query semantic memory")
+        self.assertEqual(provider.seen[-1], "query semantic memory")
+
+    def test_provider_dimension_is_used_and_mismatch_is_rejected(self):
+        system = MemorySystem(embedding_provider=FakeEmbeddingProvider())
+        self.assertEqual(system.vector_size, 4)
+        with self.assertRaises(MemorySystemError):
+            MemorySystem(vector_size=8, embedding_provider=FakeEmbeddingProvider())
+
+    def test_invalid_provider_vectors_are_rejected(self):
+        invalid_vectors = ([1, 2], [1, 2, float("nan"), 4],
+                           [1, 2, float("inf"), 4], [1, True, 3, 4],
+                           [1, "2", 3, 4], "not-a-vector")
+        for values in invalid_vectors:
+            with self.subTest(values=values):
+                system = MemorySystem(embedding_provider=FakeEmbeddingProvider(values=values))
+                with self.assertRaises(MemorySystemError):
+                    system.store("invalid provider output")
+
+    def test_provider_failure_is_reported_as_memory_system_error(self):
+        provider = FakeEmbeddingProvider(error=RuntimeError("model unavailable"))
+        system = MemorySystem(embedding_provider=provider)
+        with self.assertRaisesRegex(MemorySystemError, "embedding provider failed"):
+            system.store("provider failure")

@@ -354,5 +354,20 @@ class MemoryApiTests(unittest.TestCase):
 
 
 
+    def test_create_app_accepts_injected_embedding_provider(self):
+        class FakeProvider:
+            dimension = 4
+            def encode(self, text):
+                return [0.1, -0.2, 0.3, -0.4]
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = os.path.join(directory, "provider.sqlite3")
+            client = TestClient(create_app(database_path=database, embedding_provider=FakeProvider()))
+            with client:
+                response = client.post("/memories", json={"text": "semantic api"})
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.json()["pattern"], [1, -1, 1, -1])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -35,8 +35,20 @@ See [Memory Relationships](memory-relationships.md) for edge direction, supporte
 
 ## Limitations
 
-The SHA-256 encoder is deterministic, not semantic. Similar meanings are not
-guaranteed to produce similar vectors. Text retrieval is not semantic search.
+The SHA-256 encoder remains the default deterministic provider. An optional Sentence Transformers provider can create semantic-informed patterns; these are validated and binarized for the current Hopfield network, so they are not full-precision cosine-similarity search.
 Matching IDs are exact vector matches after recall. Persistent mode stores the
 ledger locally in SQLite; no cloud synchronization or background consolidation
 is provided.
+
+
+## Embedding provider selection
+
+Pass an object implementing `dimension` and `encode(text)` to
+`MemorySystem(embedding_provider=...)` to inject a provider. ENGRAM validates
+the output length and finite numeric values, then binarizes values by sign
+before associative storage.
+
+The default hash provider is offline and backward-compatible. The optional
+`SentenceTransformerEmbeddingProvider` uses local model weights and is
+selected in the API with `ENGRAM_EMBEDDING_PROVIDER=sentence-transformers`.
+Use the same provider model and vector dimension for a persisted database.

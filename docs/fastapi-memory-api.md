@@ -121,3 +121,26 @@ Example:
 The response contains the start ID, traversal settings, total count, and
 memory items with a `depth` field. Results are deterministic: shortest depth
 first, then ascending memory ID. Expired and forgotten memories are excluded.
+
+
+## Embedding provider configuration
+
+The API defaults to the deterministic, offline hash provider. To enable the
+optional local semantic provider, install `sentence-transformers` and set:
+
+```bash
+set ENGRAM_EMBEDDING_PROVIDER=sentence-transformers
+set ENGRAM_EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
+uvicorn app.api.main:app --reload
+```
+
+On PowerShell, use `$env:ENGRAM_EMBEDDING_PROVIDER` and
+`$env:ENGRAM_EMBEDDING_MODEL` instead of `set`. The semantic model defines
+the vector dimension; an explicit `ENGRAM_VECTOR_SIZE` must match it.
+
+The provider is loaded when the application is created. The default provider
+does not download models or require network access. The semantic provider
+runs locally after its model weights are available. ENGRAM binarizes provider
+outputs to preserve compatibility with its Hopfield network. Persisted
+databases should keep the same model and dimension; changing either requires
+a new database or a planned re-embedding migration.
