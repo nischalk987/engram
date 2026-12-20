@@ -457,6 +457,84 @@ class MemorySystem:
             self._relationships[relationship_id] = edge
             raise
 
+
+    def traverse_relationships(
+        self,
+        memory_id: int,
+        *,
+        direction: str = "outgoing",
+        max_depth: int = 1,
+        limit: int = 100,
+        relationship_types: Sequence[str] | None = None,
+    ) -> tuple[tuple[StoredMemory, int], ...]:
+        """Traverse the relationship graph with bounded breadth-first search.
+
+        The start memory is excluded. Results are ordered by hop distance, then
+        memory ID. Each reachable memory appears once at its shortest distance.
+        """
+        self._refresh_active_memories()
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id <= 0:
+            raise MemorySystemError("memory_id must be a positive integer")
+        if memory_id not in self._patterns or self._is_expired(memory_id):
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        if direction not in {"outgoing", "incoming", "both"}:
+            raise MemorySystemError("direction must be one of: outgoing, incoming, both")
+        if isinstance(max_depth, bool) or not isinstance(max_depth, int) or not 1 <= max_depth <= 10:
+            raise MemorySystemError("max_depth must be an integer between 1 and 10")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise MemorySystemError("limit must be an integer between 1 and 1000")
+
+        supported = {"related_to", "supports", "contradicts"}
+        if relationship_types is None:
+            allowed_types = supported
+        else:
+            if isinstance(relationship_types, (str, bytes)) or not isinstance(relationship_types, Sequence):
+                raise MemorySystemError("relationship_types must be a sequence of supported types")
+            allowed_types = set()
+            for kind in relationship_types:
+                if not isinstance(kind, str) or kind.strip().lower() not in supported:
+                    raise MemorySystemError(
+                        "relationship_types must contain only: related_to, supports, contradicts"
+                    )
+                allowed_types.add(kind.strip().lower())
+
+        now = self._clock()
+        active_ids = {
+            mid for mid in self._patterns
+            if not self._is_expired(mid, now)
+        }
+        adjacency: dict[int, set[int]] = {mid: set() for mid in active_ids}
+        for edge in self._relationships.values():
+            if edge.relationship_type not in allowed_types:
+                continue
+            source, target = edge.source_memory_id, edge.target_memory_id
+            # Expired or forgotten endpoints are never traversed.
+            if source not in active_ids or target not in active_ids:
+                continue
+            if direction in {"outgoing", "both"}:
+                adjacency[source].add(target)
+            if direction in {"incoming", "both"}:
+                adjacency[target].add(source)
+
+        visited = {memory_id}
+        frontier = [memory_id]
+        results: list[tuple[StoredMemory, int]] = []
+        for depth in range(1, max_depth + 1):
+            next_frontier: list[int] = []
+            for current in sorted(frontier):
+                for neighbor in sorted(adjacency.get(current, ())):
+                    if neighbor not in visited:
+                        visited.add(neighbor)
+                        next_frontier.append(neighbor)
+            if not next_frontier:
+                break
+            for neighbor in sorted(next_frontier):
+                results.append((self._snapshot(neighbor, self._patterns[neighbor]), depth))
+            if len(results) >= limit:
+                return tuple(results[:limit])
+            frontier = next_frontier
+        return tuple(results)
+
     def forget(self, memory_id: int) -> None:
         self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int):
