@@ -122,9 +122,12 @@ class MemorySystem:
                 loaded = self._store.load()
                 if len(loaded) == 3:
                     persisted_size, next_memory_id, records = loaded
-                    relationships = []
-                else:
+                    relationships, next_relationship_id = [], 1
+                elif len(loaded) == 4:
                     persisted_size, next_memory_id, records, relationships = loaded
+                    next_relationship_id = max((edge[0] for edge in relationships), default=0) + 1
+                else:
+                    persisted_size, next_memory_id, records, relationships, next_relationship_id = loaded
             if persisted_size is not None and persisted_size != vector_size:
                 raise MemorySystemError(
                     f"database vector_size is {persisted_size}, not {vector_size}"
@@ -140,7 +143,7 @@ class MemorySystem:
             self._access_count: dict[int, int] = {}
             self._patterns: dict[int, tuple[int, ...]] = {}
             self._relationships: dict[int, MemoryRelationship] = {}
-            self._next_relationship_id = 1
+            self._next_relationship_id = next_relationship_id
             self._restore_records(records, next_memory_id)
             self._restore_relationships(relationships)
             self._refresh_active_memories()
@@ -226,7 +229,7 @@ class MemorySystem:
     def _persist(self) -> None:
         if self._store is not None:
             try:
-                self._store.save_state(self.vector_size, self._next_memory_id, self._all_records(), self._all_relationship_records())
+                self._store.save_state(self.vector_size, self._next_memory_id, self._all_records(), self._all_relationship_records(), self._next_relationship_id)
             except Exception as exc:
                 raise MemorySystemError(str(exc)) from exc
 
