@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -58,7 +59,11 @@ class MemoryApiTests(unittest.TestCase):
             self.assertEqual(protected_client.get("/health", headers=self.headers).status_code, 200)
 
     def test_memory_endpoints_fail_closed_when_api_key_is_not_configured(self):
-        client = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key), headers=self.headers)
+        # Isolate this test from a developer's or CI's configured environment key.
+        with patch.dict(os.environ):
+            os.environ.pop("ENGRAM_API_KEY", None)
+            app = create_app(database_path=self.database, vector_size=32)
+        client = TestClient(app, headers=self.headers)
         with client:
             response = client.get("/memories")
             self.assertEqual(response.status_code, 503)
