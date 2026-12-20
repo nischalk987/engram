@@ -220,6 +220,7 @@ class MemoryTraversalItem(BaseModel):
     created_at: float
     last_accessed_at: float | None = None
     access_count: int = 0
+    importance: float = 0.5
     depth: int = Field(ge=1)
 
 
