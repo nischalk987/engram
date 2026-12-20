@@ -82,3 +82,13 @@ and ascending memory ID for deterministic ties. The original associative
 `POST /memories/retrieve` endpoint is unchanged. For meaningful semantic
 scores, configure the optional Sentence Transformers provider; the default
 hash provider is deterministic but its cosine scores do not represent meaning.
+
+
+### Memory importance
+
+Every memory has an importance score from 0.0 to 1.0, inclusive; the default
+is 0.5. Set `importance` in `POST /memories` or `PUT /memories/{memory_id}`.
+An omitted update value preserves the current score. Sort the list with
+`GET /memories?sort_by=importance&order=desc` (or `order=asc`). Without
+`sort_by`, memories remain in insertion order. Existing SQLite databases
+are migrated automatically and receive importance 0.5.
