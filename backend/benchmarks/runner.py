@@ -83,7 +83,6 @@ def run_benchmark(
     tracemalloc.start()
     started_memory = time.perf_counter()
     system = MemorySystem(embedding_provider=provider)
-    memory_ids: dict[int, str] = {}
     stable_key_by_runtime_id: dict[int, str] = {}
     for item in memories:
         stored = system.store(item["text"])
