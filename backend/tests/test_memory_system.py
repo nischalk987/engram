@@ -170,3 +170,60 @@ class MemorySystemTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_relationship_traversal_supports_depth_directions_and_filters(self):
+        system = MemorySystem(vector_size=16)
+        a, b, c, d = [system.store(value) for value in ("a", "b", "c", "d")]
+        system.create_relationship(a.memory_id, b.memory_id, "supports")
+        system.create_relationship(b.memory_id, c.memory_id, "related_to")
+        system.create_relationship(d.memory_id, a.memory_id, "contradicts")
+
+        outgoing = system.traverse_relationships(a.memory_id, max_depth=2)
+        self.assertEqual([(item.memory_id, depth) for item, depth in outgoing],
+                         [(b.memory_id, 1), (c.memory_id, 2)])
+        incoming = system.traverse_relationships(a.memory_id, direction="incoming")
+        self.assertEqual([(item.memory_id, depth) for item, depth in incoming],
+                         [(d.memory_id, 1)])
+        both = system.traverse_relationships(a.memory_id, direction="both", max_depth=2)
+        self.assertEqual([(item.memory_id, depth) for item, depth in both],
+                         [(b.memory_id, 1), (d.memory_id, 1), (c.memory_id, 2)])
+        filtered = system.traverse_relationships(
+            a.memory_id, max_depth=3, relationship_types=["supports"]
+        )
+        self.assertEqual([item.memory_id for item, _ in filtered], [b.memory_id])
+
+    def test_relationship_traversal_handles_cycles_and_is_deterministic(self):
+        system = MemorySystem(vector_size=8)
+        a, b, c = [system.store(value) for value in ("a", "b", "c")]
+        system.create_relationship(a.memory_id, b.memory_id)
+        system.create_relationship(b.memory_id, c.memory_id)
+        system.create_relationship(c.memory_id, a.memory_id)
+        system.create_relationship(a.memory_id, c.memory_id)
+        results = system.traverse_relationships(a.memory_id, direction="both", max_depth=10)
+        self.assertEqual([(item.memory_id, depth) for item, depth in results],
+                         [(b.memory_id, 1), (c.memory_id, 1)])
+
+    def test_relationship_traversal_validates_arguments_and_excludes_expired_memories(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=8, clock=lambda: now[0])
+        a = system.store("start")
+        live = system.store("live")
+        expired = system.store("expired", ttl_seconds=1)
+        system.create_relationship(a.memory_id, live.memory_id)
+        system.create_relationship(a.memory_id, expired.memory_id)
+        now[0] += 2
+        results = system.traverse_relationships(a.memory_id)
+        self.assertEqual([item.memory_id for item, _ in results], [live.memory_id])
+        for kwargs in (
+            {"direction": "sideways"},
+            {"max_depth": 0},
+            {"max_depth": True},
+            {"limit": 0},
+            {"limit": 1001},
+            {"relationship_types": ["unknown"]},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(MemorySystemError):
+                system.traverse_relationships(a.memory_id, **kwargs)
+        with self.assertRaises(MemorySystemError):
+            system.traverse_relationships(999)
