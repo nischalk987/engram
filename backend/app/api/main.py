@@ -203,6 +203,16 @@ def create_app(
         relationship_type: list[str] | None = Query(default=None),
         memory: MemorySystem = Depends(get_memory_system),
     ) -> MemoryTraversalResponse:
+        if relationship_type is not None:
+            supported_types = {"related_to", "supports", "contradicts"}
+            normalized_types = [item.strip().lower() for item in relationship_type]
+            if any(item not in supported_types for item in normalized_types):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="relationship_type must contain only: related_to, supports, contradicts",
+                )
+            relationship_type = normalized_types
+
         results = memory.traverse_relationships(
             memory_id,
             direction=direction,
