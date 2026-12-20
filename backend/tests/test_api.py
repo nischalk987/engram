@@ -334,6 +334,25 @@ class MemoryApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 422)
         self.assertEqual(self.client.get("/memories/999/relationships/traverse").status_code, 404)
 
+    def test_relationship_traversal_endpoint_filters_relationship_types(self):
+        a = self.client.post("/memories", json={"text": "api traversal root"}).json()
+        b = self.client.post("/memories", json={"text": "api traversal support"}).json()
+        c = self.client.post("/memories", json={"text": "api traversal contradict"}).json()
+        self.client.post("/memories/relationships", json={
+            "source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"],
+            "relationship_type": "supports"})
+        self.client.post("/memories/relationships", json={
+            "source_memory_id": a["memory_id"], "target_memory_id": c["memory_id"],
+            "relationship_type": "contradicts"})
+        response = self.client.get(
+            f"/memories/{a['memory_id']}/relationships/traverse",
+            params=[("relationship_type", "supports")],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["memory_id"] for item in response.json()["items"]],
+                         [b["memory_id"]])
+
+
 
 if __name__ == "__main__":
     unittest.main()
