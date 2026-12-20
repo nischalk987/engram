@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .memory_system import (
+    MemoryRelationship,
     MemorySystem,
     MemorySystemError,
     _normalize_expiration,
@@ -283,10 +284,8 @@ def import_memory_data(
             memory._last_accessed_at[memory_id] = last_accessed_at
             memory._access_count[memory_id] = access_count
         for relationship_id, source, target, kind, created_at in planned_edges:
-            memory._relationships[relationship_id] = memory._relationships.get(relationship_id) or (
-                __import__("app.core.memory_system", fromlist=["MemoryRelationship"]).MemoryRelationship(
-                    relationship_id, source, target, kind, created_at
-                )
+            memory._relationships[relationship_id] = MemoryRelationship(
+                relationship_id, source, target, kind, created_at
             )
         memory._next_memory_id = max(memory._next_memory_id, next_memory_id)
         memory._next_relationship_id = max(memory._next_relationship_id, next_relationship_id)
