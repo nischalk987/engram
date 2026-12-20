@@ -183,7 +183,7 @@ class MemoryTraversalItem(BaseModel):
 
 class MemoryTraversalResponse(BaseModel):
     start_memory_id: int
-    direction: str
+    direction: str = Field(pattern="^(outgoing|incoming|both)$")
     max_depth: int
     items: list[MemoryTraversalItem]
     total: int
