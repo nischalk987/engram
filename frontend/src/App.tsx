@@ -1,4 +1,5 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
 import { API_BASE_URL, memoryApi } from "./services/api";
 import type { Memory, Relationship } from "./types";
 
