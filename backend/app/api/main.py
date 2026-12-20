@@ -104,7 +104,8 @@ def create_app(
         lifespan=lifespan,
     )
     # Allow the local Vite development frontend to call this API from its own origin.
-    app.state.metrics = OperationalMetrics()
+    metrics_enabled = os.getenv("ENGRAM_METRICS_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
+    app.state.metrics = OperationalMetrics(enabled=metrics_enabled)
     logger = configure_logging()
 
     @app.middleware("http")
