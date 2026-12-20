@@ -59,7 +59,7 @@ describe("ENGRAM workspace", () => {
 
   it("creates a memory from the form", async () => {
     render(<App />);
-    await screen.findByText("ENGRAM stores useful knowledge");
+    await screen.findAllByText("ENGRAM stores useful knowledge");
     fireEvent.change(screen.getByLabelText("Memory content"), { target: { value: "A new idea" } });
     fireEvent.click(screen.getByRole("button", { name: "＋ Save memory" }));
     await waitFor(() => expect(memoryApi.create).toHaveBeenCalledWith({
@@ -72,7 +72,7 @@ describe("ENGRAM workspace", () => {
 
   it("updates a selected memory", async () => {
     render(<App />);
-    await screen.findByText("ENGRAM stores useful knowledge");
+    await screen.findAllByText("ENGRAM stores useful knowledge");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Memory content"), { target: { value: "Edited knowledge" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -81,14 +81,14 @@ describe("ENGRAM workspace", () => {
 
   it("searches memories through the search endpoint", async () => {
     render(<App />);
-    await screen.findByText("ENGRAM stores useful knowledge");
+    await screen.findAllByText("ENGRAM stores useful knowledge");
     fireEvent.change(screen.getByRole("textbox", { name: "Search memories" }), { target: { value: "knowledge" } });
     await waitFor(() => expect(memoryApi.search).toHaveBeenCalledWith("knowledge", { limit: 20, offset: 0 }));
   });
 
   it("forgets a memory after confirmation", async () => {
     render(<App />);
-    await screen.findByText("ENGRAM stores useful knowledge");
+    await screen.findAllByText("ENGRAM stores useful knowledge");
     fireEvent.click(screen.getByRole("button", { name: "Forget" }));
     await waitFor(() => expect(memoryApi.forget).toHaveBeenCalledWith(1));
     expect(window.confirm).toHaveBeenCalledWith(
@@ -98,7 +98,7 @@ describe("ENGRAM workspace", () => {
 
   it("shows relationship direction and type and allows creating/removing links", async () => {
     render(<App />);
-    await screen.findByText("ENGRAM stores useful knowledge");
+    await screen.findAllByText("ENGRAM stores useful knowledge");
     fireEvent.click(screen.getByRole("button", { name: /Relationships/ }));
     expect(await screen.findByText("supports")).toBeInTheDocument();
     expect(screen.getByText("source")).toBeInTheDocument();
