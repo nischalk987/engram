@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 
@@ -99,22 +99,20 @@ describe("ENGRAM workspace", () => {
   it("shows relationship direction and type and allows creating/removing links", async () => {
     render(<App />);
     await screen.findAllByText("ENGRAM stores useful knowledge");
-    // loadData fetches memories and relationships together; wait for the tab
-    // count to update before switching to the relationship panel.
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /Relationships/ })).toHaveTextContent("1"),
     );
     fireEvent.click(screen.getByRole("button", { name: /Relationships/ }));
 
-    // Confirm the relationship view is active and its loading state has ended
-    // before asserting against the asynchronously rendered edge.
     expect(await screen.findByRole("heading", { name: /Memory connections/ })).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.queryByText("Loading relationships…")).not.toBeInTheDocument(),
     );
     expect(memoryApi.listRelationships).toHaveBeenCalled();
-    expect(screen.getByText("supports")).toBeInTheDocument();
-    expect(screen.getByText("source")).toBeInTheDocument();
+    const relationshipCard = screen.getByRole("article");
+    expect(within(relationshipCard).getByText("supports")).toBeInTheDocument();
+    expect(within(relationshipCard).getByText("source")).toBeInTheDocument();
+
     fireEvent.change(screen.getByLabelText("Source memory ID"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Target memory ID"), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "＋ Create directed link" }));
