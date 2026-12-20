@@ -304,3 +304,38 @@ class MemoryApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_relationship_traversal_endpoint_returns_depth_and_order(self):
+        a = self.client.post("/memories", json={"text": "api traversal a"}).json()
+        b = self.client.post("/memories", json={"text": "api traversal b"}).json()
+        c = self.client.post("/memories", json={"text": "api traversal c"}).json()
+        self.client.post("/memories/relationships", json={
+            "source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"],
+            "relationship_type": "supports"})
+        self.client.post("/memories/relationships", json={
+            "source_memory_id": b["memory_id"], "target_memory_id": c["memory_id"],
+            "relationship_type": "related_to"})
+
+        response = self.client.get(
+            f"/memories/{a['memory_id']}/relationships/traverse",
+            params={"direction": "outgoing", "max_depth": 2},
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["start_memory_id"], a["memory_id"])
+        self.assertEqual([(item["memory_id"], item["depth"]) for item in data["items"]],
+                         [(b["memory_id"], 1), (c["memory_id"], 2)])
+
+    def test_relationship_traversal_endpoint_validates_parameters_and_unknown_start(self):
+        start = self.client.post("/memories", json={"text": "traversal start"}).json()
+        for params in ({"direction": "sideways"}, {"max_depth": 0}, {"max_depth": 11},
+                       {"limit": 0}, {"limit": 1001}, {"relationship_type": "invalid"}):
+            with self.subTest(params=params):
+                response = self.client.get(
+                    f"/memories/{start['memory_id']}/relationships/traverse", params=params
+                )
+                self.assertEqual(response.status_code, 422 if params.get("direction") or
+                                 params.get("max_depth") or params.get("limit") or
+                                 params.get("relationship_type") else 400)
+        self.assertEqual(self.client.get("/memories/999/relationships/traverse").status_code, 404)
