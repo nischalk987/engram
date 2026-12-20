@@ -85,3 +85,16 @@ containing `text`, optional `top_k`, `semantic_weight`,
 `POST /memories/retrieve` API remains unchanged. The hash provider remains
 the offline default, but its cosine score is not a meaningful semantic signal;
 use the optional Sentence Transformers provider for semantic similarity.
+
+
+## Memory importance
+
+Each memory has an importance score from 0.0 to 1.0 (inclusive), defaulting
+to 0.5. Importance is independent of access history, tags, and relationship
+types. Set it when storing or updating a memory; omitting it during an update
+preserves the existing score. Existing SQLite databases are migrated
+automatically and receive the default score of 0.5.
+
+Use `list_memories(sort_by="importance", order="desc")` to sort by importance.
+The default listing remains in insertion order. Equal scores are ordered by
+ascending memory ID.
