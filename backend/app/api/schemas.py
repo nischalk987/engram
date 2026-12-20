@@ -134,3 +134,36 @@ class HealthResponse(BaseModel):
     memory_count: int
     vector_size: int
     storage: str
+
+
+class CreateRelationshipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_memory_id: int = Field(gt=0, strict=True)
+    target_memory_id: int = Field(gt=0, strict=True)
+    relationship_type: str = Field(default="related_to", min_length=1, max_length=32)
+
+    @field_validator("relationship_type")
+    @classmethod
+    def validate_relationship_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"related_to", "supports", "contradicts"}:
+            raise ValueError("relationship_type must be one of: related_to, supports, contradicts")
+        return normalized
+
+
+class MemoryRelationshipResponse(BaseModel):
+    relationship_id: int
+    source_memory_id: int
+    target_memory_id: int
+    relationship_type: str
+    created_at: float
+
+
+class MemoryRelationshipListResponse(BaseModel):
+    items: list[MemoryRelationshipResponse]
+    total: int
+
+
+class DeleteRelationshipResponse(BaseModel):
+    relationship_id: int
+    deleted: bool
