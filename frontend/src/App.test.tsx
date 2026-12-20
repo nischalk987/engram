@@ -105,7 +105,15 @@ describe("ENGRAM workspace", () => {
       expect(screen.getByRole("button", { name: /Relationships/ })).toHaveTextContent("1"),
     );
     fireEvent.click(screen.getByRole("button", { name: /Relationships/ }));
-    expect(await screen.findByText("supports")).toBeInTheDocument();
+
+    // Confirm the relationship view is active and its loading state has ended
+    // before asserting against the asynchronously rendered edge.
+    expect(await screen.findByRole("heading", { name: /Memory connections/ })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("Loading relationships…")).not.toBeInTheDocument(),
+    );
+    expect(memoryApi.listRelationships).toHaveBeenCalled();
+    expect(screen.getByText("supports")).toBeInTheDocument();
     expect(screen.getByText("source")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Source memory ID"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Target memory ID"), { target: { value: "2" } });
