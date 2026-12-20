@@ -145,5 +145,74 @@ class SQLitePersistenceTests(unittest.TestCase):
             MemorySystem(vector_size=8, database_path=self.database)
 
 
+    def test_schema_v4_database_migrates_to_relationship_schema(self):
+        connection = sqlite3.connect(self.database)
+        connection.executescript("""
+            CREATE TABLE memories (
+                memory_id INTEGER PRIMARY KEY CHECK(memory_id > 0),
+                text TEXT NOT NULL,
+                pattern_json TEXT NOT NULL,
+                created_order INTEGER NOT NULL UNIQUE,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                expires_at REAL,
+                created_at REAL,
+                last_accessed_at REAL,
+                access_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO metadata(key,value) VALUES ('vector_size','8');
+            INSERT INTO metadata(key,value) VALUES ('next_memory_id','2');
+            INSERT INTO memories(memory_id,text,pattern_json,created_order)
+            VALUES (1,'legacy note','[1,1,1,1,1,1,1,1]',1);
+            PRAGMA user_version=4;
+        """)
+        connection.commit()
+        connection.close()
+
+        migrated = MemorySystem(vector_size=8, database_path=self.database)
+        self.assertEqual(migrated.list_memories()[0].text, "legacy note")
+        self.assertEqual(migrated.list_relationships(), ())
+        edge_target = migrated.store("new memory after migration")
+        edge = migrated.create_relationship(1, edge_target.memory_id, "related_to")
+        self.assertEqual(edge.relationship_id, 1)
+        migrated.close()
+
+    def test_relationship_ids_and_edges_survive_restart_memory_updates_and_deletion(self):
+        first = MemorySystem(vector_size=16, database_path=self.database)
+        a = first.store("relationship source")
+        b = first.store("relationship target")
+        edge = first.create_relationship(a.memory_id, b.memory_id, "supports")
+        first.update(a.memory_id, "updated relationship source")
+        first.close()
+
+        second = MemorySystem(vector_size=16, database_path=self.database)
+        restored = second.list_relationships()
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0].relationship_id, edge.relationship_id)
+        self.assertEqual(restored[0].source_memory_id, a.memory_id)
+        self.assertEqual(restored[0].target_memory_id, b.memory_id)
+        second.delete_relationship(edge.relationship_id)
+        second.close()
+
+        third = MemorySystem(vector_size=16, database_path=self.database)
+        newer = third.create_relationship(a.memory_id, b.memory_id, "supports")
+        self.assertGreater(newer.relationship_id, edge.relationship_id)
+        third.forget(b.memory_id)
+        self.assertEqual(third.list_relationships(), ())
+        third.close()
+
+    def test_failed_relationship_write_rolls_back_edge_and_id(self):
+        memory = MemorySystem(vector_size=8, database_path=self.database)
+        a, b = memory.store("source"), memory.store("target")
+        with patch.object(memory._store, "save_state", side_effect=RuntimeError("disk full")):
+            with self.assertRaises(MemorySystemError):
+                memory.create_relationship(a.memory_id, b.memory_id)
+        self.assertEqual(memory.list_relationships(), ())
+        edge = memory.create_relationship(a.memory_id, b.memory_id)
+        self.assertEqual(edge.relationship_id, 1)
+        memory.close()
+
+
 if __name__ == "__main__":
     unittest.main()

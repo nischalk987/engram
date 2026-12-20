@@ -251,5 +251,56 @@ class MemoryApiTests(unittest.TestCase):
         self.assertTrue(os.path.exists(nested))
 
 
+
+
+
+    def test_relationship_endpoints_create_list_delete_and_deduplicate(self):
+        a = self.client.post("/memories", json={"text": "api alpha"}).json()
+        b = self.client.post("/memories", json={"text": "api beta"}).json()
+        payload = {"source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"],
+                   "relationship_type": "supports"}
+        created = self.client.post("/memories/relationships", json=payload)
+        self.assertEqual(created.status_code, 201)
+        repeated = self.client.post("/memories/relationships", json=payload)
+        self.assertEqual(repeated.status_code, 201)
+        self.assertEqual(repeated.json()["relationship_id"], created.json()["relationship_id"])
+        listed = self.client.get("/memories/relationships", params={"memory_id": a["memory_id"]})
+        self.assertEqual(listed.json()["total"], 1)
+        deleted = self.client.delete(f"/memories/relationships/{created.json()['relationship_id']}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(self.client.get("/memories/relationships").json()["total"], 0)
+
+    def test_relationship_api_rejects_invalid_payload_and_ids(self):
+        a = self.client.post("/memories", json={"text": "api alpha"}).json()
+        b = self.client.post("/memories", json={"text": "api beta"}).json()
+        for payload in ({}, {"source_memory_id": True, "target_memory_id": b["memory_id"]},
+                        {"source_memory_id": a["memory_id"], "target_memory_id": 999},
+                        {"source_memory_id": a["memory_id"], "target_memory_id": a["memory_id"]},
+                        {"source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"],
+                         "relationship_type": "invalid"}):
+            self.assertIn(self.client.post("/memories/relationships", json=payload).status_code, (400, 422))
+        self.assertEqual(self.client.delete("/memories/relationships/999").status_code, 404)
+
+    def test_forgetting_memory_cascades_relationships_through_api(self):
+        a = self.client.post("/memories", json={"text": "alpha"}).json()
+        b = self.client.post("/memories", json={"text": "beta"}).json()
+        self.client.post("/memories/relationships", json={
+            "source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"]})
+        self.assertEqual(self.client.delete(f"/memories/{b['memory_id']}").status_code, 200)
+        self.assertEqual(self.client.get("/memories/relationships").json()["total"], 0)
+
+    def test_relationships_survive_api_restart(self):
+        a = self.client.post("/memories", json={"text": "persistent a"}).json()
+        b = self.client.post("/memories", json={"text": "persistent b"}).json()
+        self.client.post("/memories/relationships", json={
+            "source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"],
+            "relationship_type": "contradicts"})
+        self.client.__exit__(None, None, None)
+        self.client = TestClient(create_app(database_path=self.database, vector_size=32))
+        self.client.__enter__()
+        response = self.client.get("/memories/relationships")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["items"][0]["relationship_type"], "contradicts")
+
 if __name__ == "__main__":
     unittest.main()

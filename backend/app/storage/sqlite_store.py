@@ -14,9 +14,9 @@ class SQLiteStoreError(RuntimeError):
 
 
 class SQLiteMemoryStore:
-    """Persist an ordered memory ledger in a local SQLite database."""
+    """Persist an ordered memory ledger and directed memory relationships."""
 
-    SCHEMA_VERSION = 4
+    SCHEMA_VERSION = 5
 
     def __init__(self, database_path: str | Path) -> None:
         if database_path is None:
@@ -28,9 +28,9 @@ class SQLiteMemoryStore:
             self._connection = sqlite3.connect(self.database_path, check_same_thread=False)
             self._connection.execute("PRAGMA foreign_keys = ON")
             version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, self.SCHEMA_VERSION):
+            if version not in (0, 1, 2, 3, 4, self.SCHEMA_VERSION):
                 raise SQLiteStoreError(
-                    f"unsupported database schema version {version}; expected 0, 1, 2, 3, or {self.SCHEMA_VERSION}"
+                    f"unsupported database schema version {version}; expected 0, 1, 2, 3, 4, or {self.SCHEMA_VERSION}"
                 )
             with self._connection:
                 self._connection.execute("""CREATE TABLE IF NOT EXISTS memories (
@@ -67,6 +67,24 @@ class SQLiteMemoryStore:
                 self._connection.execute(
                     "INSERT OR IGNORE INTO metadata(key,value) VALUES('next_memory_id',?)",
                     (str(next_id),),
+                )
+                self._connection.execute("""CREATE TABLE IF NOT EXISTS memory_relationships (
+                    relationship_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source_memory_id INTEGER NOT NULL REFERENCES memories(memory_id) ON DELETE CASCADE,
+                    target_memory_id INTEGER NOT NULL REFERENCES memories(memory_id) ON DELETE CASCADE,
+                    relationship_type TEXT NOT NULL CHECK(length(relationship_type) > 0),
+                    created_at REAL NOT NULL,
+                    CHECK(source_memory_id <> target_memory_id),
+                    UNIQUE(source_memory_id, target_memory_id, relationship_type)
+                )""")
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO metadata(key,value) VALUES('next_relationship_id','1')"
+                )
+                self._connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_relationships_source ON memory_relationships(source_memory_id)"
+                )
+                self._connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_relationships_target ON memory_relationships(target_memory_id)"
                 )
                 self._connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
         except (sqlite3.Error, OSError, SQLiteStoreError) as exc:
@@ -105,11 +123,26 @@ class SQLiteMemoryStore:
                     records.append((int(memory_id), text, tuple(pattern), metadata, tuple(tags), expires_at, created_at, last_accessed_at, access_count))
                 if next_memory_id <= max((record[0] for record in records), default=0):
                     raise SQLiteStoreError("next_memory_id must be greater than every stored memory ID")
-                return vector_size, next_memory_id, records
+                relationships = [
+                    (int(rid), int(source), int(target), kind, float(created_at))
+                    for rid, source, target, kind, created_at in self._connection.execute(
+                        "SELECT relationship_id,source_memory_id,target_memory_id,relationship_type,created_at FROM memory_relationships ORDER BY relationship_id"
+                    ).fetchall()
+                ]
+                next_relationship_row = self._connection.execute(
+                    "SELECT value FROM metadata WHERE key='next_relationship_id'"
+                ).fetchone()
+                next_relationship_id = int(next_relationship_row[0]) if next_relationship_row else (
+                    max((relationship[0] for relationship in relationships), default=0) + 1
+                )
+                if next_relationship_id <= max((edge[0] for edge in relationships), default=0):
+                    raise SQLiteStoreError("next_relationship_id must be greater than every stored relationship ID")
+                return vector_size, next_memory_id, records, relationships, next_relationship_id
             except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
-    def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple]) -> None:
+    def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple],
+                   relationships: Iterable[tuple] = (), next_relationship_id: int = 1) -> None:
         snapshot = []
         for record in records:
             if len(record) == 5:
@@ -117,6 +150,7 @@ class SQLiteMemoryStore:
             if len(record) == 6:
                 record = (*record, time.time(), None, 0)
             snapshot.append(record)
+        relationship_snapshot = list(relationships)
         with self._lock:
             try:
                 with self._connection:
@@ -128,6 +162,13 @@ class SQLiteMemoryStore:
                         raise SQLiteStoreError(f"database vector_size is {current}, not {vector_size}")
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='vector_size'", (str(vector_size),))
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='next_memory_id'", (str(next_memory_id),))
+                    self._connection.execute(
+                        "UPDATE metadata SET value=? WHERE key='next_relationship_id'",
+                        (str(next_relationship_id),),
+                    )
+                    # Capture relationships before replacing memory rows. Their foreign keys
+                    # are intentionally removed/reinserted inside this same transaction.
+                    self._connection.execute("DELETE FROM memory_relationships")
                     self._connection.execute("DELETE FROM memories")
                     self._connection.executemany(
                         """INSERT INTO memories
@@ -139,6 +180,12 @@ class SQLiteMemoryStore:
                              json.dumps(list(tags), ensure_ascii=False), expires_at, created_at, last_accessed_at, access_count)
                             for order, (mid, text, pattern, metadata, tags, expires_at, created_at, last_accessed_at, access_count) in enumerate(snapshot, 1)
                         ],
+                    )
+                    self._connection.executemany(
+                        """INSERT INTO memory_relationships
+                        (relationship_id,source_memory_id,target_memory_id,relationship_type,created_at)
+                        VALUES(?,?,?,?,?)""",
+                        relationship_snapshot,
                     )
             except (sqlite3.Error, ValueError, TypeError) as exc:
                 raise SQLiteStoreError(f"could not save memory database: {exc}") from exc

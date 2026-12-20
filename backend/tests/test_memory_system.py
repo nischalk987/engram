@@ -107,4 +107,66 @@ class MemorySystemTests(unittest.TestCase):
         system=MemorySystem(vector_size=8); a=system.store("first"); system.forget(a.memory_id)
         self.assertEqual(system.store("next").memory_id,a.memory_id+1)
 
-if __name__=="__main__": unittest.main()
+
+
+
+    def test_relationships_are_directional_typed_and_idempotent(self):
+        system = MemorySystem(vector_size=16)
+        a, b = system.store("alpha"), system.store("beta")
+        first = system.create_relationship(a.memory_id, b.memory_id, "supports")
+        duplicate = system.create_relationship(a.memory_id, b.memory_id, "supports")
+        reverse = system.create_relationship(b.memory_id, a.memory_id, "supports")
+        other_type = system.create_relationship(a.memory_id, b.memory_id, "contradicts")
+        self.assertEqual(first, duplicate)
+        self.assertNotEqual(first.relationship_id, reverse.relationship_id)
+        self.assertNotEqual(first.relationship_id, other_type.relationship_id)
+        self.assertEqual(len(system.list_relationships()), 3)
+        self.assertEqual(len(system.list_relationships(a.memory_id)), 3)
+
+    def test_relationship_validation_rejects_invalid_and_unknown_endpoints(self):
+        system = MemorySystem(vector_size=8)
+        a, b = system.store("a"), system.store("b")
+        invalid = [(True, b.memory_id, "related_to"), (a.memory_id, 99, "related_to"),
+                   (a.memory_id, a.memory_id, "related_to"), (a.memory_id, b.memory_id, "unknown"),
+                   (a.memory_id, b.memory_id, 42)]
+        for source, target, kind in invalid:
+            with self.subTest(source=source, target=target, kind=kind):
+                with self.assertRaises(MemorySystemError):
+                    system.create_relationship(source, target, kind)
+
+    def test_forgetting_source_or_target_removes_incident_relationships(self):
+        system = MemorySystem(vector_size=8)
+        a, b, c = [system.store(value) for value in ("a", "b", "c")]
+        system.create_relationship(a.memory_id, b.memory_id, "supports")
+        system.create_relationship(c.memory_id, a.memory_id, "contradicts")
+        system.forget(b.memory_id)
+        remaining = system.list_relationships()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0].source_memory_id, c.memory_id)
+        self.assertEqual(remaining[0].target_memory_id, a.memory_id)
+
+    def test_forgetting_either_endpoint_cleans_relationships(self):
+        system = MemorySystem(vector_size=8)
+        a, b, c = [system.store(value) for value in ("a", "b", "c")]
+        system.create_relationship(a.memory_id, b.memory_id)
+        system.create_relationship(c.memory_id, a.memory_id)
+        system.forget(a.memory_id)
+        self.assertEqual(system.list_relationships(), ())
+
+    def test_relationships_survive_sqlite_restart_and_delete(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "memory.sqlite3"
+            system = MemorySystem(vector_size=8, database_path=database)
+            a, b = system.store("persistent a"), system.store("persistent b")
+            edge = system.create_relationship(a.memory_id, b.memory_id, "related_to")
+            system.close()
+            restored = MemorySystem(vector_size=8, database_path=database)
+            self.assertEqual(restored.list_relationships()[0].relationship_type, "related_to")
+            restored.delete_relationship(edge.relationship_id)
+            self.assertEqual(restored.list_relationships(), ())
+            restored.close()
+
+if __name__ == "__main__":
+    unittest.main()
