@@ -36,7 +36,8 @@ The parent directory is created automatically. API docs:
 - `GET /memories?limit=20&offset=0&tag=project`: list memories; optional exact tag filter.
 - `GET /memories/search?q=project&limit=20&offset=0&tag=project`: case-insensitive text substring search with optional tag filter.
 - `PUT /memories/{memory_id}`: update text and optionally replace metadata and/or tags.
-- `POST /memories/retrieve`: associative recall; each matching memory returned increments `access_count` and updates `last_accessed_at`.
+- `POST /memories/retrieve`: backward-compatible associative recall; exact matching memories increment `access_count` and update `last_accessed_at`.
+- `POST /memories/retrieve/hybrid`: rank memories using weighted semantic and associative similarity; accepts `top_k`, `semantic_weight`, `associative_weight`, and `max_iterations`.
 - `DELETE /memories/{memory_id}`: forget a memory and its relationship edges.
 - `POST /memories/relationships`: create an idempotent directed typed relationship.
 - `GET /memories/relationships?memory_id=1`: list all relationships or those incident to one memory.
@@ -63,3 +64,21 @@ python -m unittest discover -s tests -v
 ```
 
 Relationships are directed and typed (`related_to`, `supports`, `contradicts`). Repeating the same `(source, target, type)` link returns the existing edge. Forgetting either endpoint removes all incoming and outgoing links.
+
+
+### Hybrid retrieval
+
+Hybrid retrieval returns semantic, associative, and combined scores for each
+candidate memory. Semantic similarity is cosine similarity mapped from [-1, 1]
+to [0, 1]. Associative similarity is the fraction of matching bipolar bits
+between a stored memory and the Hopfield-recalled query pattern. The combined
+score is:
+
+`combined = semantic_weight * semantic_score + associative_weight * associative_score`
+
+Weights must be finite, non-negative, and sum to 1. The default is 0.5/0.5.
+Results are ordered by combined score, then associative score, semantic score,
+and ascending memory ID for deterministic ties. The original associative
+`POST /memories/retrieve` endpoint is unchanged. For meaningful semantic
+scores, configure the optional Sentence Transformers provider; the default
+hash provider is deterministic but its cosine scores do not represent meaning.
