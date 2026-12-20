@@ -87,6 +87,40 @@ the offline default, but its cosine score is not a meaningful semantic signal;
 use the optional Sentence Transformers provider for semantic similarity.
 
 
+## Policy-driven consolidation
+
+Consolidation can be run deterministically with `ConsolidationPolicy`.
+The policy filters snapshots by minimum access count, minimum age, and
+expiration, then selects at most `max_batch_size` records in creation-time
+and memory-ID order. `repetitions` controls replay strength.
+
+```python
+from app.core import AssociationEngine, ConsolidationEngine, ConsolidationPolicy
+
+engine = ConsolidationEngine(association, clock=clock)
+policy = ConsolidationPolicy(
+    name="frequently-used",
+    min_access_count=3,
+    min_age_seconds=3600,
+    max_batch_size=50,
+    repetitions=2,
+)
+run = engine.consolidate_eligible(memory.list_memories(), policy,
+                                  reason="periodic maintenance")
+```
+
+Each run result records a monotonic run ID, execution timestamp, policy name,
+reason, selected memory IDs, and update counts. Empty eligible batches are
+successful no-ops and are still represented in the result. Batch updates are
+atomic: if a learning operation fails, the association weights and pattern
+count are restored.
+
+Scheduling is deliberately injected by the host application. Provide an
+object implementing `schedule(callback)` to `engine.schedule(...)`; ENGRAM
+does not start threads, timers, or background workers itself. The host owns
+cadence, persistence of audit results, retries, and shutdown.
+
+
 ## Memory importance
 
 Each memory has an importance score from 0.0 to 1.0 (inclusive), defaulting
