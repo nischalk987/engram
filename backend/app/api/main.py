@@ -113,7 +113,7 @@ def create_app(
                 memory_id=item.memory_id, text=item.text, metadata=item.metadata or {},
                 tags=list(item.tags), expires_at=item.expires_at,
                 created_at=item.created_at, last_accessed_at=item.last_accessed_at,
-                access_count=item.access_count
+                access_count=item.access_count, importance=item.importance
             ) for item in page],
             total=len(records), limit=limit, offset=offset,
         )
@@ -125,21 +125,23 @@ def create_app(
 
     @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"])
     def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
-        stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags, ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at)
+        stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags, ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at, importance=payload.importance)
         return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
                               pattern=list(stored.pattern), metadata=stored.metadata or {},
                               tags=list(stored.tags), expires_at=stored.expires_at,
                               created_at=stored.created_at, last_accessed_at=stored.last_accessed_at,
-                              access_count=stored.access_count)
+                              access_count=stored.access_count, importance=stored.importance)
 
     @app.get("/memories", response_model=MemoryListResponse, tags=["memories"])
     def list_memories(
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
         tag: str | None = Query(default=None, min_length=1, max_length=100),
+        sort_by: str | None = Query(default=None, pattern="^importance$"),
+        order: str = Query(default="desc", pattern="^(asc|desc)$"),
         memory: MemorySystem = Depends(get_memory_system),
     ) -> MemoryListResponse:
-        return list_response(memory.list_memories(tag=tag), limit, offset)
+        return list_response(memory.list_memories(tag=tag, sort_by=sort_by, order=order), limit, offset)
 
     @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"])
     def search_memories(
@@ -156,12 +158,12 @@ def create_app(
     @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"])
     def update_memory(memory_id: int, payload: UpdateMemoryRequest,
                       memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
-        updated = memory.update(memory_id, payload.text, metadata=payload.metadata, tags=payload.tags, expires_at=payload.expires_at, preserve_expiration='expires_at' not in payload.model_fields_set)
+        updated = memory.update(memory_id, payload.text, metadata=payload.metadata, tags=payload.tags, expires_at=payload.expires_at, preserve_expiration='expires_at' not in payload.model_fields_set, importance=payload.importance)
         return MemoryResponse(memory_id=updated.memory_id, text=updated.text,
                               pattern=list(updated.pattern), metadata=updated.metadata or {},
                               tags=list(updated.tags), expires_at=updated.expires_at,
                               created_at=updated.created_at, last_accessed_at=updated.last_accessed_at,
-                              access_count=updated.access_count)
+                              access_count=updated.access_count, importance=updated.importance)
 
     @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
     def retrieve_memory(payload: RetrieveMemoryRequest,
