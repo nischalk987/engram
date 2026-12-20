@@ -279,7 +279,7 @@ class MemoryApiTests(unittest.TestCase):
                         {"source_memory_id": a["memory_id"], "target_memory_id": b["memory_id"],
                          "relationship_type": "invalid"}):
             self.assertIn(self.client.post("/memories/relationships", json=payload).status_code, (400, 422))
-        self.assertEqual(self.client.delete("/memories/relationships/999").status_code, 400)
+        self.assertEqual(self.client.delete("/memories/relationships/999").status_code, 404)
 
     def test_forgetting_memory_cascades_relationships_through_api(self):
         a = self.client.post("/memories", json={"text": "alpha"}).json()
