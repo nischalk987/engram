@@ -106,6 +106,15 @@ class MemoryRetrievalResult:
     matching_memory_ids: tuple[int, ...]
 
 
+@dataclass(frozen=True)
+class HybridRetrievalResult:
+    """One memory ranked by semantic, associative, and combined similarity."""
+    memory: StoredMemory
+    semantic_score: float
+    associative_score: float
+    combined_score: float
+
+
 class MemorySystem:
     """Coordinate encoding, associative storage, retrieval, and forgetting."""
 
@@ -393,6 +402,91 @@ class MemorySystem:
         except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
         return self.retrieve(pattern, max_iterations=max_iterations)
+
+    def _embedding_vector(self, text: str) -> tuple[float, ...]:
+        """Return a validated full-precision provider vector for similarity scoring."""
+        try:
+            vector = self._embedding_provider.encode(normalize_text(text))
+        except (EncodingError, EmbeddingProviderError) as exc:
+            raise MemorySystemError(str(exc)) from exc
+        except Exception as exc:
+            raise MemorySystemError(f"embedding provider failed: {exc}") from exc
+        if isinstance(vector, (str, bytes)) or not isinstance(vector, Sequence):
+            raise MemorySystemError("embedding provider must return a numeric sequence")
+        if len(vector) != self.vector_size:
+            raise MemorySystemError(
+                f"embedding provider returned {len(vector)} values; expected {self.vector_size}"
+            )
+        values: list[float] = []
+        for value in vector:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise MemorySystemError("embedding values must be finite numbers")
+            number = float(value)
+            if not math.isfinite(number):
+                raise MemorySystemError("embedding values must be finite numbers")
+            values.append(number)
+        if not any(values):
+            raise MemorySystemError("embedding provider returned a zero vector")
+        return tuple(values)
+
+    @staticmethod
+    def _cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
+        dot = sum(a * b for a, b in zip(left, right))
+        left_norm = math.sqrt(sum(value * value for value in left))
+        right_norm = math.sqrt(sum(value * value for value in right))
+        if left_norm == 0 or right_norm == 0:
+            return 0.0
+        # Map cosine [-1, 1] to a stable similarity score [0, 1].
+        return max(0.0, min(1.0, (dot / (left_norm * right_norm) + 1.0) / 2.0))
+
+    def hybrid_retrieve_text(
+        self,
+        text: str,
+        *,
+        top_k: int = 10,
+        semantic_weight: float = 0.5,
+        associative_weight: float = 0.5,
+        max_iterations: int = 20,
+    ) -> tuple[HybridRetrievalResult, ...]:
+        """Rank active memories using weighted semantic and associative similarity.
+
+        Weights must be finite, non-negative, and sum to 1. Semantic similarity
+        is cosine similarity mapped to [0, 1]. Associative similarity is the
+        fraction of equal bipolar bits between a memory and the Hopfield-recalled
+        query pattern. Ties are resolved by memory ID in ascending order.
+        """
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
+            raise MemorySystemError("top_k must be a positive integer")
+        for name, value in (("semantic_weight", semantic_weight),
+                            ("associative_weight", associative_weight)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                raise MemorySystemError(f"{name} must be a finite non-negative number")
+            if value < 0:
+                raise MemorySystemError(f"{name} must be a finite non-negative number")
+        if not math.isclose(float(semantic_weight) + float(associative_weight), 1.0,
+                            rel_tol=0.0, abs_tol=1e-9):
+            raise MemorySystemError("semantic_weight and associative_weight must sum to 1")
+
+        query_vector = self._embedding_vector(text)
+        query_pattern = tuple(1 if value >= 0 else -1 for value in query_vector)
+        recalled = self.retrieve(query_pattern, max_iterations=max_iterations)
+        recalled_pattern = tuple(recalled.retrieval.pattern)
+        self._refresh_active_memories()
+
+        ranked: list[HybridRetrievalResult] = []
+        for memory_id in sorted(self._patterns):
+            if self._is_expired(memory_id):
+                continue
+            memory = self._snapshot(memory_id, self._patterns[memory_id])
+            candidate_vector = self._embedding_vector(memory.text)
+            semantic = self._cosine_similarity(query_vector, candidate_vector)
+            associative = sum(a == b for a, b in zip(self._patterns[memory_id], recalled_pattern)) / self.vector_size
+            combined = float(semantic_weight) * semantic + float(associative_weight) * associative
+            ranked.append(HybridRetrievalResult(memory, semantic, associative, combined))
+
+        ranked.sort(key=lambda item: (-item.combined_score, -item.associative_score,
+                                      -item.semantic_score, item.memory.memory_id))
+        return tuple(ranked[:top_k])
 
     def update(
         self, memory_id: int, text: str, *,
