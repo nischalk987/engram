@@ -72,6 +72,18 @@ class MemoryApiTests(unittest.TestCase):
             "components": {"storage": "ready", "embedding_provider": "ready"}
         })
 
+    def test_health_reports_degraded_storage_readiness(self):
+        class BrokenConnection:
+            def execute(self, statement):
+                raise RuntimeError("database unavailable")
+
+        self.client.app.state.memory_system._store._connection = BrokenConnection()
+        response = self.client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "degraded")
+        self.assertEqual(response.json()["components"]["storage"], "degraded")
+        self.assertEqual(response.json()["components"]["embedding_provider"], "ready")
+
     def test_store_returns_normalized_memory(self):
         response = self.client.post("/memories", json={"text": "  hello ENGRAM  "})
         self.assertEqual(response.status_code, 201)
