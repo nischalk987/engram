@@ -227,3 +227,15 @@ if __name__ == "__main__":
                 system.traverse_relationships(a.memory_id, **kwargs)
         with self.assertRaises(MemorySystemError):
             system.traverse_relationships(999)
+
+
+    def test_relationship_traversal_respects_limit_and_empty_type_filter(self):
+        system = MemorySystem(vector_size=8)
+        a, b, c, d = [system.store(value) for value in ("root", "one", "two", "three")]
+        for target in (b, c, d):
+            system.create_relationship(a.memory_id, target.memory_id)
+        limited = system.traverse_relationships(a.memory_id, limit=2)
+        self.assertEqual([item.memory_id for item, _ in limited],
+                         [b.memory_id, c.memory_id])
+        self.assertEqual(system.traverse_relationships(
+            a.memory_id, relationship_types=[]), ())
