@@ -86,6 +86,16 @@ describe("ENGRAM workspace", () => {
     await waitFor(() => expect(memoryApi.search).toHaveBeenCalledWith("knowledge", { limit: 20, offset: 0 }));
   });
 
+  it("forgets a memory after confirmation", async () => {
+    render(<App />);
+    await screen.findByText("ENGRAM stores useful knowledge");
+    fireEvent.click(screen.getByRole("button", { name: "Forget" }));
+    await waitFor(() => expect(memoryApi.forget).toHaveBeenCalledWith(1));
+    expect(window.confirm).toHaveBeenCalledWith(
+      "Permanently forget memory #1? This cannot be undone.",
+    );
+  });
+
   it("shows relationship direction and type and allows creating/removing links", async () => {
     render(<App />);
     await screen.findByText("ENGRAM stores useful knowledge");
