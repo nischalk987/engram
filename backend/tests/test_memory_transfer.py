@@ -129,7 +129,8 @@ class MemoryTransferTests(unittest.TestCase):
             target.close()
 
     def test_id_conflicts_can_be_remapped_with_relationships_preserved(self):
-        target = MemorySystem(vector_size=16)
+        # Keep imported memories (expires_at=5000) active during this test.
+        target = MemorySystem(vector_size=16, clock=lambda: 2000.0)
         existing = target.store("existing")
         target.create_relationship(existing.memory_id, target.store("existing target").memory_id)
         try:
@@ -138,11 +139,19 @@ class MemoryTransferTests(unittest.TestCase):
             )
             self.assertEqual(result.imported_memories, 2)
             self.assertEqual(result.imported_relationships, 1)
-            self.assertEqual(result.remapped_memory_ids, {1: 3})
+            # Both incoming IDs collide with the target's existing IDs (1 and 2),
+            # so remap must preserve both imported memories and their relationship.
+            self.assertEqual(result.remapped_memory_ids, {1: 3, 2: 4})
             self.assertEqual(result.remapped_relationship_ids, {1: 2})
-            imported_edge = target.list_relationships()[-1]
+            imported_relationship_id = result.remapped_relationship_ids[1]
+            imported_edge = next(
+                edge for edge in target.list_relationships()
+                if edge.relationship_id == imported_relationship_id
+            )
             self.assertEqual(imported_edge.source_memory_id, 3)
-            self.assertEqual(imported_edge.target_memory_id, 2)
+            self.assertEqual(imported_edge.target_memory_id, 4)
+            self.assertEqual(target.get_memory(3).text, "first portable memory")
+            self.assertEqual(target.get_memory(4).text, "second portable memory")
         finally:
             target.close()
 
