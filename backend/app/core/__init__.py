@@ -5,7 +5,7 @@ from .consolidation import ConsolidationEngine, ConsolidationError, Consolidatio
 from .encoding import EncodingError, encode_text, normalize_text
 from .evaluation import EvaluationEngine, EvaluationError, EvaluationResult
 from .forgetting import ForgettingEngine, ForgettingError
-from .memory_system import MemoryRetrievalResult, MemorySystem, MemorySystemError, StoredMemory
+from .memory_system import MemoryRelationship, MemoryRetrievalResult, MemorySystem, MemorySystemError, StoredMemory
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
 
 __all__ = [
@@ -13,7 +13,7 @@ __all__ = [
     "ConsolidationEngine", "ConsolidationError", "ConsolidationResult",
     "EncodingError", "EvaluationEngine", "EvaluationError", "EvaluationResult",
     "ForgettingEngine", "ForgettingError",
-    "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
+    "MemoryRelationship", "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
     "RetrievalEngine", "RetrievalError", "RetrievalResult", "StoredMemory",
     "encode_text", "normalize_text",
 ]
