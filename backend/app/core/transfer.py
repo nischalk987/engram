@@ -14,6 +14,7 @@ from .memory_system import (
     _normalize_expiration,
     _normalize_metadata,
     _normalize_tags,
+    _normalize_importance,
 )
 
 FORMAT_NAME = "engram-memory-export"
@@ -155,7 +156,7 @@ def _validate_document(document: str | Mapping[str, Any], memory: MemorySystem):
         if isinstance(access_count, bool) or not isinstance(access_count, int) or access_count < 0:
             raise MemoryTransferError(f"{field}.access_count must be a non-negative integer")
         try:
-            importance = memory._normalize_importance(raw.get("importance", 0.5))
+            importance = _normalize_importance(raw.get("importance", 0.5))
         except (MemorySystemError, TypeError) as exc:
             raise MemoryTransferError(f"invalid {field}.importance: {exc}") from exc
         memories.append((memory_id, normalized_text, pattern, metadata, tags, expires_at,
