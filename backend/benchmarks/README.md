@@ -67,7 +67,7 @@ part of deterministic result values.
 The metric tests are part of the fast suite and use tiny in-memory fixtures:
 
 ```bash
-python -m unittest tests.test_benchmark_metrics -v
+python -m unittest discover -s tests -p test_benchmark_metrics.py -v
 ```
 
 For a complete benchmark run, compare the JSON files produced on the same
