@@ -267,6 +267,20 @@ class MemoryApiTests(unittest.TestCase):
     def test_path_parameter_must_be_an_integer(self):
         self.assertEqual(self.client.delete("/memories/not-an-id").status_code, 422)
 
+    def test_validation_errors_with_context_are_json_serializable(self):
+        invalid_payloads = (
+            {"text": "   "},
+            {"text": "valid", "tags": ["", "   "]},
+            {"text": "valid", "ttl_seconds": 60, "expires_at": 1234567890},
+        )
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = self.client.post("/memories", json=payload)
+                self.assertEqual(response.status_code, 422)
+                body = response.json()
+                self.assertIsInstance(body["detail"], list)
+                self.assertTrue(all("msg" in error for error in body["detail"]))
+
     def test_memory_survives_application_restart(self):
         saved = self.client.post("/memories", json={"text": "persist through API"}).json()
         self.client.__exit__(None, None, None)
