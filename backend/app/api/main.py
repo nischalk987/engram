@@ -266,6 +266,7 @@ def create_app(
                     "created_at": item.created_at,
                     "last_accessed_at": item.last_accessed_at,
                     "access_count": item.access_count,
+                    "importance": item.importance,
                     "depth": depth,
                 }
                 for item, depth in results
