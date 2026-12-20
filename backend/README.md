@@ -41,6 +41,7 @@ The parent directory is created automatically. API docs:
 - `POST /memories/relationships`: create an idempotent directed typed relationship.
 - `GET /memories/relationships?memory_id=1`: list all relationships or those incident to one memory.
 - `DELETE /memories/relationships/{relationship_id}`: delete a relationship.
+- `GET /memories/{memory_id}/relationships/traverse`: traverse the relationship graph with direction, depth, limit, and type filters.
 
 Metadata must be a JSON object containing JSON-compatible values. Tags are
 trimmed, must be non-empty strings, and are deduplicated case-insensitively
