@@ -68,7 +68,8 @@ class MemoryApiTests(unittest.TestCase):
         response = self.client.get("/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            "status": "ok", "memory_count": 0, "vector_size": 32, "storage": "sqlite"
+            "status": "ready", "memory_count": 0, "vector_size": 32, "storage": "sqlite",
+            "components": {"storage": "ready", "embedding_provider": "ready"}
         })
 
     def test_store_returns_normalized_memory(self):
