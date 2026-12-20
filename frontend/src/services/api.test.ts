@@ -13,7 +13,10 @@ const memoryResponse = {
   importance: 0.5,
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe("memoryApi", () => {
   it("lists memories with encoded pagination and tag filters", async () => {
@@ -28,6 +31,7 @@ describe("memoryApi", () => {
   });
 
   it("sends bearer authentication when configured", async () => {
+    vi.stubEnv("VITE_ENGRAM_API_KEY", "test-api-key");
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ items: [], total: 0, limit: 20, offset: 0 }), { status: 200 }),
     );
