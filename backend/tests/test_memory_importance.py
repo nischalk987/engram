@@ -103,7 +103,12 @@ class MemoryImportanceApiTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.database = os.path.join(self.temp_dir.name, "api.sqlite3")
-        self.client = TestClient(create_app(database_path=self.database, vector_size=8))
+        self.api_key = "test-only-api-key"
+        self.headers = {"Authorization": f"Bearer {self.api_key}"}
+        self.client = TestClient(
+            create_app(database_path=self.database, vector_size=8, api_key=self.api_key),
+            headers=self.headers,
+        )
         self.client.__enter__()
 
     def tearDown(self):
@@ -158,7 +163,10 @@ class MemoryImportanceApiTests(unittest.TestCase):
     def test_importance_survives_api_restart(self):
         item = self.client.post("/memories", json={"text": "restart API", "importance": 0.77}).json()
         self.client.__exit__(None, None, None)
-        self.client = TestClient(create_app(database_path=self.database, vector_size=8))
+        self.client = TestClient(
+            create_app(database_path=self.database, vector_size=8, api_key=self.api_key),
+            headers=self.headers,
+        )
         self.client.__enter__()
         listed = self.client.get("/memories").json()["items"]
         self.assertEqual(listed[0]["memory_id"], item["memory_id"])
