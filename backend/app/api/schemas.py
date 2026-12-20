@@ -176,6 +176,7 @@ class HealthResponse(BaseModel):
     memory_count: int
     vector_size: int
     storage: str
+    components: dict[str, str] = Field(default_factory=dict)
 
 
 class CreateRelationshipRequest(BaseModel):
