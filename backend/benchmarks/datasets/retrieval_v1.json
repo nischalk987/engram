@@ -1,29 +1,329 @@
 {
   "dataset_name": "engram-synthetic-retrieval",
-  "version": "1.0.0",
-  "description": "Small, hand-authored synthetic facts and relevance labels for smoke-testing retrieval metrics. These examples are illustrative, not a validated semantic benchmark.",
+  "version": "1.1.0",
+  "description": "Synthetic retrieval cases with same-domain hard negatives and paraphrased queries. These examples are illustrative and are not a validated production benchmark.",
   "memories": [
-    {"id": "python-list", "text": "Python lists preserve insertion order and allow indexed access."},
-    {"id": "python-dict", "text": "Python dictionaries store key-value pairs and provide average constant-time lookup."},
-    {"id": "tcp-handshake", "text": "TCP establishes a connection using SYN, SYN-ACK, and ACK."},
-    {"id": "tcp-retransmit", "text": "TCP retransmits data when acknowledgements indicate packet loss or a timeout occurs."},
-    {"id": "os-round-robin", "text": "Round Robin CPU scheduling assigns each ready process a fixed time quantum."},
-    {"id": "os-deadlock", "text": "Deadlock requires mutual exclusion, hold and wait, no preemption, and circular wait."},
-    {"id": "linear-rank", "text": "The rank of a matrix equals the number of pivot positions in row echelon form."},
-    {"id": "linear-nullspace", "text": "The null space contains all vectors mapped to zero by a matrix."},
-    {"id": "git-branch", "text": "A Git branch is a movable reference to a commit."},
-    {"id": "git-merge", "text": "Git merge combines histories from different branches into the current branch."}
+    {
+      "id": "python-list",
+      "text": "Python lists preserve insertion order and support access to elements by numeric index."
+    },
+    {
+      "id": "python-tuple",
+      "text": "Python tuples are ordered immutable sequences and support access by numeric index."
+    },
+    {
+      "id": "python-dict",
+      "text": "Python dictionaries map unique keys to values and provide average constant-time key lookup."
+    },
+    {
+      "id": "python-set",
+      "text": "Python sets store unique hashable elements and support fast membership tests."
+    },
+    {
+      "id": "python-sort",
+      "text": "Python's sorted function returns a new list containing the items in sorted order."
+    },
+    {
+      "id": "tcp-handshake",
+      "text": "TCP establishes a reliable connection through the SYN, SYN-ACK, and ACK exchange."
+    },
+    {
+      "id": "tcp-retransmit",
+      "text": "TCP retransmits missing data when acknowledgements reveal loss or a retransmission timeout expires."
+    },
+    {
+      "id": "tcp-flow",
+      "text": "TCP flow control uses the receiver-advertised window to prevent a sender from overwhelming the receiver."
+    },
+    {
+      "id": "tcp-congestion",
+      "text": "TCP congestion control adjusts the sending rate in response to network congestion signals."
+    },
+    {
+      "id": "udp",
+      "text": "UDP sends independent datagrams without establishing a connection or guaranteeing delivery."
+    },
+    {
+      "id": "os-round-robin",
+      "text": "Round Robin CPU scheduling gives each ready process a fixed time quantum in cyclic order."
+    },
+    {
+      "id": "os-sjf",
+      "text": "Shortest Job First scheduling selects the ready process with the smallest predicted CPU burst."
+    },
+    {
+      "id": "os-priority",
+      "text": "Priority scheduling selects a ready process according to its assigned priority level."
+    },
+    {
+      "id": "os-deadlock",
+      "text": "Deadlock requires mutual exclusion, hold and wait, no preemption, and circular wait."
+    },
+    {
+      "id": "os-starvation",
+      "text": "Starvation occurs when a process waits indefinitely because other processes continually receive resources or CPU time."
+    },
+    {
+      "id": "linear-rank",
+      "text": "The rank of a matrix is the number of pivot positions in its row echelon form."
+    },
+    {
+      "id": "linear-nullspace",
+      "text": "The null space of a matrix contains every vector that the matrix maps to the zero vector."
+    },
+    {
+      "id": "linear-columnspace",
+      "text": "The column space of a matrix is the span of its pivot columns."
+    },
+    {
+      "id": "linear-eigenvalue",
+      "text": "An eigenvector keeps its direction under a linear transformation and is scaled by its eigenvalue."
+    },
+    {
+      "id": "git-branch",
+      "text": "A Git branch is a movable reference pointing to a commit in the repository history."
+    },
+    {
+      "id": "git-merge",
+      "text": "Git merge combines the histories of another branch into the currently checked out branch."
+    },
+    {
+      "id": "git-rebase",
+      "text": "Git rebase reapplies commits on top of a new base commit to create a linear history."
+    },
+    {
+      "id": "git-reset",
+      "text": "Git reset moves the current branch reference and can update the staging area or working tree."
+    },
+    {
+      "id": "http",
+      "text": "HTTP is an application-layer protocol used for request and response communication on the web."
+    },
+    {
+      "id": "dns",
+      "text": "DNS translates human-readable domain names into IP addresses using a distributed naming system."
+    },
+    {
+      "id": "arp",
+      "text": "ARP resolves an IPv4 address to the corresponding link-layer hardware address on a local network."
+    },
+    {
+      "id": "subnet",
+      "text": "An IPv4 subnet mask identifies the network and host portions of an IP address."
+    },
+    {
+      "id": "sql-index",
+      "text": "A database index accelerates lookup by maintaining an auxiliary data structure over selected columns."
+    },
+    {
+      "id": "sql-join",
+      "text": "A SQL join combines rows from two tables based on a related column or join condition."
+    },
+    {
+      "id": "cache",
+      "text": "A cache stores frequently accessed data closer to its consumer to reduce average access latency."
+    },
+    {
+      "id": "deadlock-prevention",
+      "text": "Deadlock prevention breaks at least one necessary deadlock condition, such as hold and wait."
+    }
   ],
   "queries": [
-    {"id": "q-python-list", "text": "Which Python collection keeps order and supports indexes?", "relevant_memory_ids": ["python-list"]},
-    {"id": "q-python-dict", "text": "How do Python dictionaries represent and find values?", "relevant_memory_ids": ["python-dict"]},
-    {"id": "q-tcp-handshake", "text": "What are the messages used to establish TCP?", "relevant_memory_ids": ["tcp-handshake"]},
-    {"id": "q-tcp-loss", "text": "When does TCP send data again after loss?", "relevant_memory_ids": ["tcp-retransmit"]},
-    {"id": "q-round-robin", "text": "Which CPU scheduling algorithm uses a time slice?", "relevant_memory_ids": ["os-round-robin"]},
-    {"id": "q-deadlock", "text": "What are the four necessary conditions for deadlock?", "relevant_memory_ids": ["os-deadlock"]},
-    {"id": "q-matrix-rank", "text": "How can matrix rank be identified from pivots?", "relevant_memory_ids": ["linear-rank"]},
-    {"id": "q-nullspace", "text": "Which vectors does a matrix map to zero?", "relevant_memory_ids": ["linear-nullspace"]},
-    {"id": "q-git-branch", "text": "What does a Git branch point to?", "relevant_memory_ids": ["git-branch"]},
-    {"id": "q-git-merge", "text": "How do I combine two Git branch histories?", "relevant_memory_ids": ["git-merge"]}
+    {
+      "id": "q-python-list",
+      "text": "Which Python container keeps elements in sequence and lets me retrieve item number three?",
+      "relevant_memory_ids": [
+        "python-list"
+      ]
+    },
+    {
+      "id": "q-python-tuple",
+      "text": "I need an ordered sequence that cannot be modified after creation; which Python type fits?",
+      "relevant_memory_ids": [
+        "python-tuple"
+      ]
+    },
+    {
+      "id": "q-python-dict",
+      "text": "What collection should I use to associate a person's ID with their details for quick lookup?",
+      "relevant_memory_ids": [
+        "python-dict"
+      ]
+    },
+    {
+      "id": "q-python-set",
+      "text": "How can I keep only distinct values and quickly check whether one exists?",
+      "relevant_memory_ids": [
+        "python-set"
+      ]
+    },
+    {
+      "id": "q-tcp-handshake",
+      "text": "Which control messages are exchanged before a TCP connection is established?",
+      "relevant_memory_ids": [
+        "tcp-handshake"
+      ]
+    },
+    {
+      "id": "q-tcp-retransmit",
+      "text": "How does the transport protocol recover when a segment never reaches the receiver?",
+      "relevant_memory_ids": [
+        "tcp-retransmit"
+      ]
+    },
+    {
+      "id": "q-tcp-flow",
+      "text": "What prevents a fast sender from flooding a slow receiving application?",
+      "relevant_memory_ids": [
+        "tcp-flow"
+      ]
+    },
+    {
+      "id": "q-tcp-congestion",
+      "text": "How does TCP react when the network path becomes overloaded?",
+      "relevant_memory_ids": [
+        "tcp-congestion"
+      ]
+    },
+    {
+      "id": "q-udp",
+      "text": "Which transport protocol sends packets without a connection setup or delivery guarantee?",
+      "relevant_memory_ids": [
+        "udp"
+      ]
+    },
+    {
+      "id": "q-round-robin",
+      "text": "Which CPU scheduler rotates through ready tasks by giving each a time slice?",
+      "relevant_memory_ids": [
+        "os-round-robin"
+      ]
+    },
+    {
+      "id": "q-sjf",
+      "text": "Which scheduling policy chooses the job expected to finish its CPU burst soonest?",
+      "relevant_memory_ids": [
+        "os-sjf"
+      ]
+    },
+    {
+      "id": "q-deadlock",
+      "text": "Name the four conditions that must hold simultaneously for an operating-system deadlock.",
+      "relevant_memory_ids": [
+        "os-deadlock"
+      ]
+    },
+    {
+      "id": "q-starvation",
+      "text": "What is it called when a process keeps waiting because others continually get scheduled first?",
+      "relevant_memory_ids": [
+        "os-starvation"
+      ]
+    },
+    {
+      "id": "q-matrix-rank",
+      "text": "How many independent pivot positions determine the rank of a matrix?",
+      "relevant_memory_ids": [
+        "linear-rank"
+      ]
+    },
+    {
+      "id": "q-nullspace",
+      "text": "Find the set of inputs that a matrix transformation sends to the zero vector.",
+      "relevant_memory_ids": [
+        "linear-nullspace"
+      ]
+    },
+    {
+      "id": "q-columnspace",
+      "text": "Which subspace is generated by the pivot columns of a matrix?",
+      "relevant_memory_ids": [
+        "linear-columnspace"
+      ]
+    },
+    {
+      "id": "q-eigenvalue",
+      "text": "What scalar describes how much an eigenvector is stretched by a transformation?",
+      "relevant_memory_ids": [
+        "linear-eigenvalue"
+      ]
+    },
+    {
+      "id": "q-git-branch",
+      "text": "In Git, what reference moves forward as new commits are made on a line of development?",
+      "relevant_memory_ids": [
+        "git-branch"
+      ]
+    },
+    {
+      "id": "q-git-merge",
+      "text": "How do I bring another branch's commit history into the branch I am currently on?",
+      "relevant_memory_ids": [
+        "git-merge"
+      ]
+    },
+    {
+      "id": "q-git-rebase",
+      "text": "Which Git operation replays my commits onto a different base to make history linear?",
+      "relevant_memory_ids": [
+        "git-rebase"
+      ]
+    },
+    {
+      "id": "q-git-reset",
+      "text": "Which command operation moves HEAD or the current branch to another commit and may change the index?",
+      "relevant_memory_ids": [
+        "git-reset"
+      ]
+    },
+    {
+      "id": "q-dns",
+      "text": "What service looks up the numeric network address associated with a website name?",
+      "relevant_memory_ids": [
+        "dns"
+      ]
+    },
+    {
+      "id": "q-arp",
+      "text": "On a LAN, which protocol discovers the hardware address for a known IPv4 destination?",
+      "relevant_memory_ids": [
+        "arp"
+      ]
+    },
+    {
+      "id": "q-subnet",
+      "text": "Which IPv4 value separates the network bits from the host bits?",
+      "relevant_memory_ids": [
+        "subnet"
+      ]
+    },
+    {
+      "id": "q-sql-index",
+      "text": "What database structure speeds up searches on a frequently filtered column?",
+      "relevant_memory_ids": [
+        "sql-index"
+      ]
+    },
+    {
+      "id": "q-sql-join",
+      "text": "How can a query combine matching records from two relational tables?",
+      "relevant_memory_ids": [
+        "sql-join"
+      ]
+    },
+    {
+      "id": "q-cache",
+      "text": "Why keep recently used information in a faster nearby storage layer?",
+      "relevant_memory_ids": [
+        "cache"
+      ]
+    },
+    {
+      "id": "q-deadlock-prevention",
+      "text": "What strategy avoids deadlock by ensuring one of its necessary conditions can never occur?",
+      "relevant_memory_ids": [
+        "deadlock-prevention"
+      ]
+    }
   ]
 }
