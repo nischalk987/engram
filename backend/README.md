@@ -159,3 +159,34 @@ Import validates the whole document before writing and supports
 rolls back the in-memory changes. Export files contain all memory text and
 metadata: protect them as sensitive backups, encrypt them, restrict access,
 and never commit private exports to a public repository.
+
+
+## Observability and health diagnostics
+
+ENGRAM emits one-line JSON request logs through the `engram` logger. Each
+request receives a validated `X-Request-ID` (or a generated UUID), returned
+in the response header and included in the log event. Request logs include
+method, route path, status code, and duration; query strings, request bodies,
+memory text, metadata, and credentials are deliberately excluded.
+
+The logger supports `ENGRAM_LOG_LEVEL` (default: `INFO`). Set
+`ENGRAM_METRICS_ENABLED=false` to disable in-process metrics collection
+(the endpoint remains available and returns zeroed counters). Sensitive keys
+such as text/content, metadata, authorization, tokens, API keys, passwords,
+and personal contact fields are redacted by the shared redaction helper.
+Do not add request payloads or exception messages to operational log events.
+
+- `GET /health`: readiness diagnostics for SQLite and the configured
+  embedding provider. Returns `ready` only when both checks pass; otherwise
+  returns `degraded`. The public/protected behavior remains controlled by
+  `ENGRAM_HEALTH_PUBLIC`.
+- `GET /metrics`: API-key-protected, process-local counters for request
+  totals, errors, cumulative/maximum latency, retrieval operations, and
+  storage operations. Metrics reset when the process restarts and are not a
+  distributed monitoring backend.
+- Request logs include correlation IDs in the `X-Request-ID` response header.
+
+Operational metrics contain counts and timings only. They do not include
+memory IDs, memory text, metadata, query strings, credentials, or personal
+data. For multi-worker deployments, aggregate metrics in an external
+monitoring system rather than treating process-local counters as global.

@@ -10,7 +10,12 @@ class MemoryMetadataApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.database = os.path.join(self.temp.name, "metadata.sqlite3")
-        self.client = TestClient(create_app(database_path=self.database, vector_size=16))
+        self.api_key = "test-only-api-key"
+        self.headers = {"Authorization": f"Bearer {self.api_key}"}
+        self.client = TestClient(
+            create_app(database_path=self.database, vector_size=16, api_key=self.api_key),
+            headers=self.headers,
+        )
         self.client.__enter__()
 
     def tearDown(self):
@@ -65,7 +70,10 @@ class MemoryMetadataApiTests(unittest.TestCase):
             "text": "persistent note", "metadata": {"origin": "test"}, "tags": ["keep"]
         }).json()
         self.client.__exit__(None, None, None)
-        self.client = TestClient(create_app(database_path=self.database, vector_size=16))
+        self.client = TestClient(
+            create_app(database_path=self.database, vector_size=16, api_key=self.api_key),
+            headers=self.headers,
+        )
         self.client.__enter__()
         record = self.client.get("/memories", params={"tag": "KEEP"}).json()["items"][0]
         self.assertEqual(record["metadata"], {"origin": "test"})

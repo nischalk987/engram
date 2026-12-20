@@ -21,7 +21,12 @@ class MemoryExpirationApiTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.database = os.path.join(self.temp.name, "ttl.sqlite3")
         self.clock = FakeClock()
-        self.client = TestClient(create_app(database_path=self.database, vector_size=16))
+        self.api_key = "test-only-api-key"
+        self.headers = {"Authorization": f"Bearer {self.api_key}"}
+        self.client = TestClient(
+            create_app(database_path=self.database, vector_size=16, api_key=self.api_key),
+            headers=self.headers,
+        )
         self.client.__enter__()
         self.client.app.state.memory_system._clock = self.clock
 

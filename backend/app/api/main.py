@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+
+from app.observability import OperationalMetrics, configure_logging, request_id_or_new
 
 from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, MemorySystemError,
                       create_embedding_provider)
@@ -101,6 +104,44 @@ def create_app(
         lifespan=lifespan,
     )
     # Allow the local Vite development frontend to call this API from its own origin.
+    metrics_enabled = os.getenv("ENGRAM_METRICS_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
+    app.state.metrics = OperationalMetrics(enabled=metrics_enabled)
+    logger = configure_logging()
+
+    @app.middleware("http")
+    async def observe_request(request: Request, call_next):
+        request_id = request_id_or_new(request.headers.get("X-Request-ID"))
+        request.state.request_id = request_id
+        started = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers["X-Request-ID"] = request_id
+            return response
+        except Exception as exc:
+            logger.error("http_request_failed", extra={"event_data": {
+                "request_id": request_id, "method": request.method,
+                "path": request.url.path, "status_code": 500,
+                "error_type": type(exc).__name__,
+            }})
+            raise
+        finally:
+            duration_ms = (time.perf_counter() - started) * 1000
+            path = request.url.path
+            if path.startswith("/memories/retrieve") or path == "/memories/search" or (path == "/memories" and request.method == "GET"):
+                operation = "retrieval"
+            elif path.startswith("/memories") and request.method in {"POST", "PUT", "DELETE"}:
+                operation = "storage"
+            else:
+                operation = "other"
+            request.app.state.metrics.record(status_code=status_code, duration_ms=duration_ms, operation=operation)
+            logger.info("http_request", extra={"event_data": {
+                "request_id": request_id, "method": request.method,
+                "path": path, "status_code": status_code,
+                "duration_ms": round(duration_ms, 3),
+            }})
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -200,8 +241,35 @@ def create_app(
 
     @app.get("/health", response_model=HealthResponse, tags=["system"], dependencies=[Depends(require_health_access)])
     def health(memory: MemorySystem = Depends(get_memory_system)) -> HealthResponse:
-        return HealthResponse(status="ok", memory_count=memory.memory_count,
-                              vector_size=memory.vector_size, storage="sqlite")
+        storage_ready = False
+        try:
+            if memory._store is not None:
+                memory._store._connection.execute("SELECT 1").fetchone()
+                storage_ready = True
+        except Exception:
+            storage_ready = False
+        provider_ready = (
+            memory._embedding_provider is not None
+            and isinstance(getattr(memory._embedding_provider, "dimension", None), int)
+            and memory._embedding_provider.dimension == memory.vector_size
+        )
+        components = {
+            "storage": "ready" if storage_ready else "degraded",
+            "embedding_provider": "ready" if provider_ready else "degraded",
+        }
+        ready = all(value == "ready" for value in components.values())
+        return HealthResponse(
+            status="ready" if ready else "degraded",
+            memory_count=memory.memory_count,
+            vector_size=memory.vector_size,
+            storage="sqlite",
+            components=components,
+        )
+
+    @app.get("/metrics", tags=["system"], dependencies=memory_auth)
+    def metrics(request: Request) -> dict:
+        """Return process-local operational counters; never includes memory data."""
+        return request.app.state.metrics.snapshot()
 
     @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"], dependencies=memory_auth)
     def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
