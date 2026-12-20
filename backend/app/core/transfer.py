@@ -98,9 +98,12 @@ def _timestamp(value: Any, field: str, *, nullable: bool = False) -> float | Non
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise MemoryTransferError(f"{field} must be a finite positive timestamp")
-    number = float(value)
-    if not math.isfinite(number) or number <= 0:
-        raise MemoryTransferError(f"{field} must be a finite positive timestamp")
+    try:
+        number = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise MemoryTransferError(f"{field} must be a finite timestamp") from exc
+    if not math.isfinite(number):
+        raise MemoryTransferError(f"{field} must be a finite timestamp")
     return number
 
 
