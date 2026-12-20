@@ -77,6 +77,13 @@ class SQLiteMemoryStore:
                     CHECK(source_memory_id <> target_memory_id),
                     UNIQUE(source_memory_id, target_memory_id, relationship_type)
                 )""")
+                next_relationship_id = self._connection.execute(
+                    "SELECT COALESCE(MAX(relationship_id), 0) + 1 FROM memory_relationships"
+                ).fetchone()[0]
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO metadata(key,value) VALUES('next_relationship_id',?)",
+                    (str(next_relationship_id),),
+                )
                 self._connection.execute(
                     "CREATE INDEX IF NOT EXISTS idx_relationships_source ON memory_relationships(source_memory_id)"
                 )
@@ -126,12 +133,18 @@ class SQLiteMemoryStore:
                         "SELECT relationship_id,source_memory_id,target_memory_id,relationship_type,created_at FROM memory_relationships ORDER BY relationship_id"
                     ).fetchall()
                 ]
-                return vector_size, next_memory_id, records, relationships
+                next_relationship_row = self._connection.execute(
+                    "SELECT value FROM metadata WHERE key='next_relationship_id'"
+                ).fetchone()
+                next_relationship_id = int(next_relationship_row[0]) if next_relationship_row else (
+                    max((relationship[0] for relationship in relationships), default=0) + 1
+                )
+                return vector_size, next_memory_id, records, relationships, next_relationship_id
             except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
     def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple],
-                   relationships: Iterable[tuple] = ()) -> None:
+                   relationships: Iterable[tuple] = (), next_relationship_id: int = 1) -> None:
         snapshot = []
         for record in records:
             if len(record) == 5:
@@ -151,6 +164,11 @@ class SQLiteMemoryStore:
                         raise SQLiteStoreError(f"database vector_size is {current}, not {vector_size}")
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='vector_size'", (str(vector_size),))
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='next_memory_id'", (str(next_memory_id),))
+                    self._connection.execute(
+                        "INSERT INTO metadata(key,value) VALUES('next_relationship_id',?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (str(next_relationship_id),),
+                    )
                     # Capture relationships before replacing memory rows. Their foreign keys
                     # are intentionally removed/reinserted inside this same transaction.
                     self._connection.execute("DELETE FROM memory_relationships")
