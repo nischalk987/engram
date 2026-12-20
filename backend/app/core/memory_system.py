@@ -457,13 +457,22 @@ class MemorySystem:
         """
         if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
             raise MemorySystemError("top_k must be a positive integer")
+        if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations <= 0:
+            raise MemorySystemError("max_iterations must be a positive integer")
+        normalized_weights: list[float] = []
         for name, value in (("semantic_weight", semantic_weight),
                             ("associative_weight", associative_weight)):
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise MemorySystemError(f"{name} must be a finite non-negative number")
-            if value < 0:
+            try:
+                number = float(value)
+            except (OverflowError, ValueError):
                 raise MemorySystemError(f"{name} must be a finite non-negative number")
-        if not math.isclose(float(semantic_weight) + float(associative_weight), 1.0,
+            if not math.isfinite(number) or number < 0:
+                raise MemorySystemError(f"{name} must be a finite non-negative number")
+            normalized_weights.append(number)
+        semantic_weight, associative_weight = normalized_weights
+        if not math.isclose(semantic_weight + associative_weight, 1.0,
                             rel_tol=0.0, abs_tol=1e-9):
             raise MemorySystemError("semantic_weight and associative_weight must sum to 1")
 
