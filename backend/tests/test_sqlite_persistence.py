@@ -145,6 +145,39 @@ class SQLitePersistenceTests(unittest.TestCase):
             MemorySystem(vector_size=8, database_path=self.database)
 
 
+    def test_schema_v4_database_migrates_to_relationship_schema(self):
+        connection = sqlite3.connect(self.database)
+        connection.executescript("""
+            CREATE TABLE memories (
+                memory_id INTEGER PRIMARY KEY CHECK(memory_id > 0),
+                text TEXT NOT NULL,
+                pattern_json TEXT NOT NULL,
+                created_order INTEGER NOT NULL UNIQUE,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                expires_at REAL,
+                created_at REAL,
+                last_accessed_at REAL,
+                access_count INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO metadata(key,value) VALUES ('vector_size','8');
+            INSERT INTO metadata(key,value) VALUES ('next_memory_id','2');
+            INSERT INTO memories(memory_id,text,pattern_json,created_order)
+            VALUES (1,'legacy note','[1,1,1,1,1,1,1,1]',1);
+            PRAGMA user_version=4;
+        """)
+        connection.commit()
+        connection.close()
+
+        migrated = MemorySystem(vector_size=8, database_path=self.database)
+        self.assertEqual(migrated.list_memories()[0].text, "legacy note")
+        self.assertEqual(migrated.list_relationships(), ())
+        edge_target = migrated.store("new memory after migration")
+        edge = migrated.create_relationship(1, edge_target.memory_id, "related_to")
+        self.assertEqual(edge.relationship_id, 1)
+        migrated.close()
+
     def test_relationship_ids_and_edges_survive_restart_memory_updates_and_deletion(self):
         first = MemorySystem(vector_size=16, database_path=self.database)
         a = first.store("relationship source")
