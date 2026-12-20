@@ -1,316 +1,84 @@
-"""FastAPI application exposing ENGRAM's persistent MemorySystem."""
-from __future__ import annotations
-
-import os
-from contextlib import asynccontextmanager
-from pathlib import Path
-
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-
-from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, MemorySystemError,
-                      create_embedding_provider)
-
-from .schemas import (
-    ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
-    MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
-    StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
-    MemoryRelationshipResponse, MemoryRelationshipListResponse, DeleteRelationshipResponse,
-    MemoryTraversalResponse, HybridRetrieveMemoryRequest, HybridRetrieveMemoryResponse,
-)
-
-
-def _default_database_path() -> Path:
-    return Path(os.getenv("ENGRAM_DATABASE_PATH", "data/engram.sqlite3")).expanduser()
-
-
-def create_app(
-    *,
-    database_path: str | Path | None = None,
-    vector_size: int | None = None,
-    embedding_provider: EmbeddingProvider | None = None,
-) -> FastAPI:
-    resolved_path = Path(database_path).expanduser() if database_path is not None else _default_database_path()
-    try:
-        if embedding_provider is None:
-            provider_name = os.getenv("ENGRAM_EMBEDDING_PROVIDER", "hash")
-            if provider_name.strip().lower() in {"hash", "deterministic"}:
-                configured_size = vector_size if vector_size is not None else int(
-                    os.getenv("ENGRAM_VECTOR_SIZE", "256")
-                )
-                embedding_provider = create_embedding_provider(
-                    provider_name, dimension=configured_size
-                )
-            else:
-                embedding_provider = create_embedding_provider(
-                    provider_name,
-                    model_name=os.getenv(
-                        "ENGRAM_EMBEDDING_MODEL",
-                        "sentence-transformers/all-MiniLM-L6-v2",
-                    ),
-                )
-                configured_size = embedding_provider.dimension
-                configured_override = vector_size
-                env_size = os.getenv("ENGRAM_VECTOR_SIZE")
-                if configured_override is None and env_size is not None:
-                    configured_override = int(env_size)
-                if configured_override is not None and configured_override != configured_size:
-                    raise ValueError(
-                        f"ENGRAM_VECTOR_SIZE {configured_override} does not match "
-                        f"embedding provider dimension {configured_size}"
-                    )
-        else:
-            configured_size = embedding_provider.dimension
-            if vector_size is not None and vector_size != configured_size:
-                raise ValueError(
-                    f"vector_size {vector_size} does not match embedding provider dimension "
-                    f"{configured_size}"
-                )
-    except (EmbeddingProviderError, TypeError, ValueError) as exc:
-        raise ValueError(str(exc)) from exc
-    if isinstance(configured_size, bool) or not isinstance(configured_size, int) or configured_size <= 0:
-        raise ValueError("vector_size must be a positive integer")
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI):
-        resolved_path.parent.mkdir(parents=True, exist_ok=True)
-        memory = MemorySystem(vector_size=configured_size, database_path=resolved_path,
-                              embedding_provider=embedding_provider)
-        app.state.memory_system = memory
-        try:
-            yield
-        finally:
-            memory.close()
-
-    app = FastAPI(
-        title="ENGRAM API",
-        description="HTTP interface for ENGRAM's persistent memory system with pluggable embedding providers.",
-        version="0.1.0",
-        lifespan=lifespan,
-    )
-
-    def get_memory_system(request: Request) -> MemorySystem:
-        memory = getattr(request.app.state, "memory_system", None)
-        if memory is None:
-            raise HTTPException(status_code=503, detail="memory system is not initialized")
-        return memory
-
-    @app.exception_handler(MemorySystemError)
-    async def memory_system_error_handler(request: Request, exc: MemorySystemError):
-        message = str(exc)
-        if request.url.path == "/memories/relationships" and message.startswith("unknown memory_id:"):
-            code = status.HTTP_400_BAD_REQUEST
-        else:
-            code = status.HTTP_404_NOT_FOUND if message.startswith(
-                ("unknown memory_id:", "unknown relationship_id:")
-            ) else status.HTTP_400_BAD_REQUEST
-        return JSONResponse(status_code=code, content={"detail": message})
-
-    @app.exception_handler(RequestValidationError)
-    async def request_validation_error_handler(request: Request, exc: RequestValidationError):
-        def json_safe(value):
-            """Convert Pydantic error details into values accepted by JSONResponse."""
-            import math
-
-            if value is None or isinstance(value, (str, int, bool)):
-                return value
-            if isinstance(value, float):
-                return value if math.isfinite(value) else repr(value)
-            if isinstance(value, BaseException):
-                return str(value)
-            if isinstance(value, dict):
-                return {str(key): json_safe(item) for key, item in value.items()}
-            if isinstance(value, (list, tuple, set)):
-                return [json_safe(item) for item in value]
-            return repr(value)
-
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content={"detail": json_safe(exc.errors())},
-        )
-
-    def list_response(records, limit: int, offset: int) -> MemoryListResponse:
-        page = records[offset:offset + limit]
-        return MemoryListResponse(
-            items=[MemoryListItem(
-                memory_id=item.memory_id, text=item.text, metadata=item.metadata or {},
-                tags=list(item.tags), expires_at=item.expires_at,
-                created_at=item.created_at, last_accessed_at=item.last_accessed_at,
-                access_count=item.access_count, importance=item.importance
-            ) for item in page],
-            total=len(records), limit=limit, offset=offset,
-        )
-
-    @app.get("/health", response_model=HealthResponse, tags=["system"])
-    def health(memory: MemorySystem = Depends(get_memory_system)) -> HealthResponse:
-        return HealthResponse(status="ok", memory_count=memory.memory_count,
-                              vector_size=memory.vector_size, storage="sqlite")
-
-    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"])
-    def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
-        stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags, ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at, importance=payload.importance)
-        return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
-                              pattern=list(stored.pattern), metadata=stored.metadata or {},
-                              tags=list(stored.tags), expires_at=stored.expires_at,
-                              created_at=stored.created_at, last_accessed_at=stored.last_accessed_at,
-                              access_count=stored.access_count, importance=stored.importance)
-
-    @app.get("/memories", response_model=MemoryListResponse, tags=["memories"])
-    def list_memories(
-        limit: int = Query(default=20, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
-        tag: str | None = Query(default=None, min_length=1, max_length=100),
-        sort_by: str | None = Query(default=None, pattern="^importance$"),
-        order: str = Query(default="desc", pattern="^(asc|desc)$"),
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> MemoryListResponse:
-        return list_response(memory.list_memories(tag=tag, sort_by=sort_by, order=order), limit, offset)
-
-    @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"])
-    def search_memories(
-        q: str = Query(min_length=1, max_length=1000),
-        limit: int = Query(default=20, ge=1, le=100),
-        offset: int = Query(default=0, ge=0),
-        tag: str | None = Query(default=None, min_length=1, max_length=100),
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> MemoryListResponse:
-        if not q.strip():
-            raise HTTPException(status_code=422, detail="q must not be empty or whitespace-only")
-        return list_response(memory.search_memories(q, tag=tag), limit, offset)
-
-    @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"])
-    def update_memory(memory_id: int, payload: UpdateMemoryRequest,
-                      memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
-        updated = memory.update(memory_id, payload.text, metadata=payload.metadata, tags=payload.tags, expires_at=payload.expires_at, preserve_expiration='expires_at' not in payload.model_fields_set, importance=payload.importance)
-        return MemoryResponse(memory_id=updated.memory_id, text=updated.text,
-                              pattern=list(updated.pattern), metadata=updated.metadata or {},
-                              tags=list(updated.tags), expires_at=updated.expires_at,
-                              created_at=updated.created_at, last_accessed_at=updated.last_accessed_at,
-                              access_count=updated.access_count, importance=updated.importance)
-
-    @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
-    def retrieve_memory(payload: RetrieveMemoryRequest,
-                        memory: MemorySystem = Depends(get_memory_system)) -> RetrieveMemoryResponse:
-        result = memory.retrieve_text(payload.text, max_iterations=payload.max_iterations)
-        return RetrieveMemoryResponse(pattern=list(result.retrieval.pattern),
-                                       matching_memory_ids=list(result.matching_memory_ids),
-                                       iterations=result.retrieval.iterations,
-                                       converged=result.retrieval.converged)
-
-    @app.post("/memories/retrieve/hybrid", response_model=HybridRetrieveMemoryResponse,
-              tags=["memories"])
-    def hybrid_retrieve_memory(
-        payload: HybridRetrieveMemoryRequest,
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> HybridRetrieveMemoryResponse:
-        results = memory.hybrid_retrieve_text(
-            payload.text,
-            top_k=payload.top_k,
-            semantic_weight=payload.semantic_weight,
-            associative_weight=payload.associative_weight,
-            max_iterations=payload.max_iterations,
-        )
-        return HybridRetrieveMemoryResponse(
-            items=[
-                {
-                    "memory_id": item.memory.memory_id,
-                    "text": item.memory.text,
-                    "semantic_score": item.semantic_score,
-                    "associative_score": item.associative_score,
-                    "combined_score": item.combined_score,
-                }
-                for item in results
-            ],
-            total=len(results),
-            top_k=payload.top_k,
-            semantic_weight=payload.semantic_weight,
-            associative_weight=payload.associative_weight,
-        )
-
-    @app.post("/memories/relationships", response_model=MemoryRelationshipResponse,
-              status_code=201, tags=["relationships"])
-    def create_relationship(payload: CreateRelationshipRequest,
-                            memory: MemorySystem = Depends(get_memory_system)) -> MemoryRelationshipResponse:
-        edge = memory.create_relationship(payload.source_memory_id, payload.target_memory_id,
-                                          payload.relationship_type)
-        return MemoryRelationshipResponse(**edge.__dict__)
-
-    @app.get("/memories/relationships", response_model=MemoryRelationshipListResponse,
-             tags=["relationships"])
-    def list_relationships(
-        memory_id: int | None = Query(default=None, gt=0),
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> MemoryRelationshipListResponse:
-        edges = memory.list_relationships(memory_id)
-        return MemoryRelationshipListResponse(
-            items=[MemoryRelationshipResponse(**edge.__dict__) for edge in edges],
-            total=len(edges),
-        )
-
-
-    @app.get("/memories/{memory_id}/relationships/traverse",
-             response_model=MemoryTraversalResponse, tags=["relationships"])
-    def traverse_relationships(
-        memory_id: int,
-        direction: str = Query(default="outgoing", pattern="^(outgoing|incoming|both)$"),
-        max_depth: int = Query(default=1, ge=1, le=10),
-        limit: int = Query(default=100, ge=1, le=1000),
-        relationship_type: list[str] | None = Query(default=None),
-        memory: MemorySystem = Depends(get_memory_system),
-    ) -> MemoryTraversalResponse:
-        if relationship_type is not None:
-            supported_types = {"related_to", "supports", "contradicts"}
-            normalized_types = [item.strip().lower() for item in relationship_type]
-            if any(item not in supported_types for item in normalized_types):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="relationship_type must contain only: related_to, supports, contradicts",
-                )
-            relationship_type = normalized_types
-
-        results = memory.traverse_relationships(
-            memory_id,
-            direction=direction,
-            max_depth=max_depth,
-            limit=limit,
-            relationship_types=relationship_type,
-        )
-        return MemoryTraversalResponse(
-            start_memory_id=memory_id,
-            direction=direction,
-            max_depth=max_depth,
-            items=[
-                {
-                    "memory_id": item.memory_id,
-                    "text": item.text,
-                    "metadata": item.metadata or {},
-                    "tags": list(item.tags),
-                    "expires_at": item.expires_at,
-                    "created_at": item.created_at,
-                    "last_accessed_at": item.last_accessed_at,
-                    "access_count": item.access_count,
-                    "importance": item.importance,
-                    "depth": depth,
-                }
-                for item, depth in results
-            ],
-            total=len(results),
-        )
-
-    @app.delete("/memories/relationships/{relationship_id}",
-                response_model=DeleteRelationshipResponse, tags=["relationships"])
-    def delete_relationship(relationship_id: int,
-                            memory: MemorySystem = Depends(get_memory_system)) -> DeleteRelationshipResponse:
-        memory.delete_relationship(relationship_id)
-        return DeleteRelationshipResponse(relationship_id=relationship_id, deleted=True)
-
-    @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"])
-    def forget_memory(memory_id: int, memory: MemorySystem = Depends(get_memory_system)) -> ForgetMemoryResponse:
-        memory.forget(memory_id)
-        return ForgetMemoryResponse(memory_id=memory_id, forgotten=True)
-
-    return app
-
-
-app = create_app()
+*** Begin Patch
+*** Update File: backend/app/api/main.py
+@@
+-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
++from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+@@
+ def create_app(
+@@
+     embedding_provider: EmbeddingProvider | None = None,
++    api_key: str | None = None,
++    protect_health: bool | None = None,
+ ) -> FastAPI:
++    # Read secrets from the environment unless explicitly injected by a caller
++    # (for example, a test). Never include the configured value in an error.
++    configured_api_key = api_key if api_key is not None else os.getenv("ENGRAM_API_KEY")
++    if configured_api_key is not None and not configured_api_key.strip():
++        raise ValueError("ENGRAM_API_KEY must not be empty when configured")
++    health_requires_auth = (
++        protect_health if protect_health is not None
++        else os.getenv("ENGRAM_HEALTH_PUBLIC", "true").strip().lower() not in {"1", "true", "yes", "on"}
++    )
+@@
+     def get_memory_system(request: Request) -> MemorySystem:
+@@
+         return memory
++
++    def require_api_key(authorization: str | None = Header(default=None)) -> None:
++        if configured_api_key is None:
++            raise HTTPException(
++                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
++                detail="API authentication is not configured",
++            )
++        expected = f"Bearer {configured_api_key}"
++        # Constant-time comparison avoids leaking information about the secret.
++        import hmac
++        if authorization is None or not hmac.compare_digest(authorization, expected):
++            raise HTTPException(
++                status_code=status.HTTP_401_UNAUTHORIZED,
++                detail="Invalid or missing API credentials",
++                headers={"WWW-Authenticate": "Bearer"},
++            )
++
++    def require_health_access(authorization: str | None = Header(default=None)) -> None:
++        if health_requires_auth:
++            require_api_key(authorization)
++
++    memory_auth = [Depends(require_api_key)]
+@@
+-    @app.get("/health", response_model=HealthResponse, tags=["system"])
++    @app.get("/health", response_model=HealthResponse, tags=["system"], dependencies=[Depends(require_health_access)])
+@@
+-    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"])
++    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"], dependencies=memory_auth)
+@@
+-    @app.get("/memories", response_model=MemoryListResponse, tags=["memories"])
++    @app.get("/memories", response_model=MemoryListResponse, tags=["memories"], dependencies=memory_auth)
+@@
+-    @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"])
++    @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"], dependencies=memory_auth)
+@@
+-    @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"])
++    @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"], dependencies=memory_auth)
+@@
+-    @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
++    @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"], dependencies=memory_auth)
+@@
+-              tags=["memories"])
++              tags=["memories"], dependencies=memory_auth)
+@@
+-              status_code=201, tags=["relationships"])
++              status_code=201, tags=["relationships"], dependencies=memory_auth)
+@@
+-             tags=["relationships"])
++             tags=["relationships"], dependencies=memory_auth)
+@@
+-             response_model=MemoryTraversalResponse, tags=["relationships"])
++             response_model=MemoryTraversalResponse, tags=["relationships"], dependencies=memory_auth)
+@@
+-                response_model=DeleteRelationshipResponse, tags=["relationships"])
++                response_model=DeleteRelationshipResponse, tags=["relationships"], dependencies=memory_auth)
+@@
+-    @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"])
++    @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"], dependencies=memory_auth)
+*** End Patch
