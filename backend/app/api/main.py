@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, MemorySystemError,
@@ -105,6 +106,22 @@ def create_app(
                 ("unknown memory_id:", "unknown relationship_id:")
             ) else status.HTTP_400_BAD_REQUEST
         return JSONResponse(status_code=code, content={"detail": message})
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_error_handler(request: Request, exc: RequestValidationError):
+        def json_safe(value):
+            if isinstance(value, float) and not __import__("math").isfinite(value):
+                return repr(value)
+            if isinstance(value, dict):
+                return {key: json_safe(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [json_safe(item) for item in value]
+            return value
+
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"detail": json_safe(exc.errors())},
+        )
 
     def list_response(records, limit: int, offset: int) -> MemoryListResponse:
         page = records[offset:offset + limit]
