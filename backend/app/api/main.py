@@ -154,7 +154,7 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
              response_model=MemoryTraversalResponse, tags=["relationships"])
     def traverse_relationships(
         memory_id: int,
-        direction: str = Query(default="outgoing"),
+        direction: str = Query(default="outgoing", pattern="^(outgoing|incoming|both)$"),
         max_depth: int = Query(default=1, ge=1, le=10),
         limit: int = Query(default=100, ge=1, le=1000),
         relationship_type: list[str] | None = Query(default=None),
