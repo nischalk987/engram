@@ -15,7 +15,7 @@ from uuid import uuid4
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SENSITIVE_KEYS = {
     "text", "memory", "memory_text", "content", "prompt", "metadata",
-    "password", "token", "api_key", "authorization", "secret", "email",
+    "password", "token", "access_token", "refresh_token", "api_key", "authorization", "secret", "email",
     "phone", "address", "credential", "credentials",
 }
 _BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]+=*")
@@ -33,7 +33,7 @@ def request_id_or_new(value: str | None) -> str:
 
 def redact_data(value: Any, *, key: str | None = None) -> Any:
     """Recursively redact sensitive fields before they reach a log sink."""
-    if key is not None and key.casefold() in _SENSITIVE_KEYS:
+    if key is not None and key.casefold().replace("-", "_") in _SENSITIVE_KEYS:
         return "[REDACTED]"
     if isinstance(value, dict):
         return {str(k): redact_data(v, key=str(k)) for k, v in value.items()}
@@ -80,7 +80,8 @@ def configure_logging() -> logging.Logger:
 class OperationalMetrics:
     """Thread-safe process-local counters and latency aggregates (no user data)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, enabled: bool = True) -> None:
+        self.enabled = enabled
         self._lock = threading.Lock()
         self._requests = 0
         self._errors = 0
@@ -89,6 +90,8 @@ class OperationalMetrics:
         self._operations: Counter[str] = Counter()
 
     def record(self, *, status_code: int, duration_ms: float, operation: str) -> None:
+        if not self.enabled:
+            return
         with self._lock:
             self._requests += 1
             self._errors += int(status_code >= 400)
