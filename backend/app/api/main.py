@@ -15,6 +15,7 @@ from .schemas import (
     MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
     StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
     MemoryRelationshipResponse, MemoryRelationshipListResponse, DeleteRelationshipResponse,
+    MemoryTraversalResponse,
 )
 
 
@@ -146,6 +147,45 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
         return MemoryRelationshipListResponse(
             items=[MemoryRelationshipResponse(**edge.__dict__) for edge in edges],
             total=len(edges),
+        )
+
+
+    @app.get("/memories/{memory_id}/relationships/traverse",
+             response_model=MemoryTraversalResponse, tags=["relationships"])
+    def traverse_relationships(
+        memory_id: int,
+        direction: str = Query(default="outgoing"),
+        max_depth: int = Query(default=1, ge=1, le=10),
+        limit: int = Query(default=100, ge=1, le=1000),
+        relationship_type: list[str] | None = Query(default=None),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> MemoryTraversalResponse:
+        results = memory.traverse_relationships(
+            memory_id,
+            direction=direction,
+            max_depth=max_depth,
+            limit=limit,
+            relationship_types=relationship_type,
+        )
+        return MemoryTraversalResponse(
+            start_memory_id=memory_id,
+            direction=direction,
+            max_depth=max_depth,
+            items=[
+                {
+                    "memory_id": item.memory_id,
+                    "text": item.text,
+                    "metadata": item.metadata or {},
+                    "tags": list(item.tags),
+                    "expires_at": item.expires_at,
+                    "created_at": item.created_at,
+                    "last_accessed_at": item.last_accessed_at,
+                    "access_count": item.access_count,
+                    "depth": depth,
+                }
+                for item, depth in results
+            ],
+            total=len(results),
         )
 
     @app.delete("/memories/relationships/{relationship_id}",
