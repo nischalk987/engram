@@ -129,7 +129,8 @@ class MemoryTransferTests(unittest.TestCase):
             target.close()
 
     def test_id_conflicts_can_be_remapped_with_relationships_preserved(self):
-        target = MemorySystem(vector_size=16)
+        # Keep imported memories (expires_at=5000) active during this test.
+        target = MemorySystem(vector_size=16, clock=lambda: 2000.0)
         existing = target.store("existing")
         target.create_relationship(existing.memory_id, target.store("existing target").memory_id)
         try:
