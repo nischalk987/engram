@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -30,7 +31,16 @@ def create_app(
     database_path: str | Path | None = None,
     vector_size: int | None = None,
     embedding_provider: EmbeddingProvider | None = None,
+    api_key: str | None = None,
+    protect_health: bool | None = None,
 ) -> FastAPI:
+    configured_api_key = api_key if api_key is not None else os.getenv("ENGRAM_API_KEY")
+    if configured_api_key is not None and not configured_api_key.strip():
+        raise ValueError("ENGRAM_API_KEY must not be empty when configured")
+    health_requires_auth = (
+        protect_health if protect_health is not None
+        else os.getenv("ENGRAM_HEALTH_PUBLIC", "true").strip().lower() not in {"1", "true", "yes", "on"}
+    )
     resolved_path = Path(database_path).expanduser() if database_path is not None else _default_database_path()
     try:
         if embedding_provider is None:
@@ -96,6 +106,43 @@ def create_app(
             raise HTTPException(status_code=503, detail="memory system is not initialized")
         return memory
 
+    bearer_scheme = HTTPBearer(auto_error=False)
+
+    def validate_api_key(
+        credentials: HTTPAuthorizationCredentials | None,
+    ) -> None:
+        if configured_api_key is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="API authentication is not configured",
+            )
+
+        import hmac
+
+        if (
+            credentials is None
+            or credentials.scheme.lower() != "bearer"
+            or not hmac.compare_digest(credentials.credentials, configured_api_key)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing API credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    def require_api_key(
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    ) -> None:
+        validate_api_key(credentials)
+
+    def require_health_access(
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    ) -> None:
+        if health_requires_auth:
+            validate_api_key(credentials)
+
+    memory_auth = [Depends(require_api_key)]
+
     @app.exception_handler(MemorySystemError)
     async def memory_system_error_handler(request: Request, exc: MemorySystemError):
         message = str(exc)
@@ -142,12 +189,12 @@ def create_app(
             total=len(records), limit=limit, offset=offset,
         )
 
-    @app.get("/health", response_model=HealthResponse, tags=["system"])
+    @app.get("/health", response_model=HealthResponse, tags=["system"], dependencies=[Depends(require_health_access)])
     def health(memory: MemorySystem = Depends(get_memory_system)) -> HealthResponse:
         return HealthResponse(status="ok", memory_count=memory.memory_count,
                               vector_size=memory.vector_size, storage="sqlite")
 
-    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"])
+    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"], dependencies=memory_auth)
     def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
         stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags, ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at, importance=payload.importance)
         return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
@@ -156,7 +203,7 @@ def create_app(
                               created_at=stored.created_at, last_accessed_at=stored.last_accessed_at,
                               access_count=stored.access_count, importance=stored.importance)
 
-    @app.get("/memories", response_model=MemoryListResponse, tags=["memories"])
+    @app.get("/memories", response_model=MemoryListResponse, tags=["memories"], dependencies=memory_auth)
     def list_memories(
         limit: int = Query(default=20, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
@@ -167,7 +214,7 @@ def create_app(
     ) -> MemoryListResponse:
         return list_response(memory.list_memories(tag=tag, sort_by=sort_by, order=order), limit, offset)
 
-    @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"])
+    @app.get("/memories/search", response_model=MemoryListResponse, tags=["memories"], dependencies=memory_auth)
     def search_memories(
         q: str = Query(min_length=1, max_length=1000),
         limit: int = Query(default=20, ge=1, le=100),
@@ -179,7 +226,7 @@ def create_app(
             raise HTTPException(status_code=422, detail="q must not be empty or whitespace-only")
         return list_response(memory.search_memories(q, tag=tag), limit, offset)
 
-    @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"])
+    @app.put("/memories/{memory_id}", response_model=MemoryResponse, tags=["memories"], dependencies=memory_auth)
     def update_memory(memory_id: int, payload: UpdateMemoryRequest,
                       memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
         updated = memory.update(memory_id, payload.text, metadata=payload.metadata, tags=payload.tags, expires_at=payload.expires_at, preserve_expiration='expires_at' not in payload.model_fields_set, importance=payload.importance)
@@ -189,7 +236,7 @@ def create_app(
                               created_at=updated.created_at, last_accessed_at=updated.last_accessed_at,
                               access_count=updated.access_count, importance=updated.importance)
 
-    @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"])
+    @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"], dependencies=memory_auth)
     def retrieve_memory(payload: RetrieveMemoryRequest,
                         memory: MemorySystem = Depends(get_memory_system)) -> RetrieveMemoryResponse:
         result = memory.retrieve_text(payload.text, max_iterations=payload.max_iterations)
@@ -199,7 +246,7 @@ def create_app(
                                        converged=result.retrieval.converged)
 
     @app.post("/memories/retrieve/hybrid", response_model=HybridRetrieveMemoryResponse,
-              tags=["memories"])
+              tags=["memories"], dependencies=memory_auth)
     def hybrid_retrieve_memory(
         payload: HybridRetrieveMemoryRequest,
         memory: MemorySystem = Depends(get_memory_system),
@@ -229,7 +276,7 @@ def create_app(
         )
 
     @app.post("/memories/relationships", response_model=MemoryRelationshipResponse,
-              status_code=201, tags=["relationships"])
+              status_code=201, tags=["relationships"], dependencies=memory_auth)
     def create_relationship(payload: CreateRelationshipRequest,
                             memory: MemorySystem = Depends(get_memory_system)) -> MemoryRelationshipResponse:
         edge = memory.create_relationship(payload.source_memory_id, payload.target_memory_id,
@@ -237,7 +284,7 @@ def create_app(
         return MemoryRelationshipResponse(**edge.__dict__)
 
     @app.get("/memories/relationships", response_model=MemoryRelationshipListResponse,
-             tags=["relationships"])
+             tags=["relationships"], dependencies=memory_auth)
     def list_relationships(
         memory_id: int | None = Query(default=None, gt=0),
         memory: MemorySystem = Depends(get_memory_system),
@@ -250,7 +297,7 @@ def create_app(
 
 
     @app.get("/memories/{memory_id}/relationships/traverse",
-             response_model=MemoryTraversalResponse, tags=["relationships"])
+             response_model=MemoryTraversalResponse, tags=["relationships"], dependencies=memory_auth)
     def traverse_relationships(
         memory_id: int,
         direction: str = Query(default="outgoing", pattern="^(outgoing|incoming|both)$"),
@@ -299,13 +346,13 @@ def create_app(
         )
 
     @app.delete("/memories/relationships/{relationship_id}",
-                response_model=DeleteRelationshipResponse, tags=["relationships"])
+                response_model=DeleteRelationshipResponse, tags=["relationships"], dependencies=memory_auth)
     def delete_relationship(relationship_id: int,
                             memory: MemorySystem = Depends(get_memory_system)) -> DeleteRelationshipResponse:
         memory.delete_relationship(relationship_id)
         return DeleteRelationshipResponse(relationship_id=relationship_id, deleted=True)
 
-    @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"])
+    @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"], dependencies=memory_auth)
     def forget_memory(memory_id: int, memory: MemorySystem = Depends(get_memory_system)) -> ForgetMemoryResponse:
         memory.forget(memory_id)
         return ForgetMemoryResponse(memory_id=memory_id, forgotten=True)

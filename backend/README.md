@@ -29,6 +29,38 @@ requires a new database or an explicit future re-embedding migration.
 The parent directory is created automatically. API docs:
 [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
+
+## API authentication
+
+All `/memories` and relationship endpoints require an API key supplied as a
+Bearer token:
+
+```bash
+export ENGRAM_API_KEY="replace-with-a-long-random-secret"
+uvicorn app.api.main:app --reload
+```
+
+Send it with each protected request:
+
+```bash
+curl -H "Authorization: Bearer $ENGRAM_API_KEY" http://127.0.0.1:8000/memories
+```
+
+The key is read from the environment and is never returned by the API. Do not
+commit real keys to source control; use a secret manager or deployment
+environment configuration for hosted deployments. The API fails closed with
+HTTP 503 on protected routes when `ENGRAM_API_KEY` is not configured.
+
+Health access is controlled separately with `ENGRAM_HEALTH_PUBLIC` (defaults
+to `true`, meaning `GET /health` is public). Set it to `false` to require
+the same Bearer token for health checks. Applications created in Python can
+inject `api_key` and `protect_health` explicitly, which is useful for tests
+and controlled integrations.
+
+For local development, export a throwaway key in the same shell before
+starting Uvicorn. The automated tests inject a test-only key and do not rely
+on a real environment secret.
+
 ## HTTP endpoints
 
 - `GET /health`: service status and memory count.
