@@ -59,6 +59,14 @@ class ConsolidationPolicy:
         eligible.sort(key=lambda item: (item.created_at, item.memory_id))
         return tuple(eligible[:self.max_batch_size])
 
+class ConsolidationPolicyInterface(Protocol):
+    """Structural policy contract accepted by the consolidation engine."""
+    name: str
+    repetitions: int
+
+    def select(self, memories: Sequence[Any], *, now: float) -> tuple[Any, ...]: ...
+
+
 class Scheduler(Protocol):
     """Application-provided scheduling adapter; no background scheduler is bundled."""
     def schedule(self, callback: Callable[[], Any]) -> Any: ...
