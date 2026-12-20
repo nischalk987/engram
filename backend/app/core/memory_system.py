@@ -477,7 +477,7 @@ class MemorySystem:
             raise MemorySystemError("memory_id must be a positive integer")
         if memory_id not in self._patterns or self._is_expired(memory_id):
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
-        if direction not in {"outgoing", "incoming", "both"}:
+        if not isinstance(direction, str) or direction not in {"outgoing", "incoming", "both"}:
             raise MemorySystemError("direction must be one of: outgoing, incoming, both")
         if isinstance(max_depth, bool) or not isinstance(max_depth, int) or not 1 <= max_depth <= 10:
             raise MemorySystemError("max_depth must be an integer between 1 and 10")
