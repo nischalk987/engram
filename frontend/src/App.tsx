@@ -307,7 +307,7 @@ export default function App() {
 
           <section className="panel list-panel">
             <div className="panel-heading"><div><p className="eyebrow">RELATIONSHIP MAP</p><h2>Memory connections <span className="subtle-count">({relationships.length})</span></h2></div><button className="secondary-button" onClick={() => void loadData()} disabled={loading}>↻ Refresh</button></div>
-            {loading ? <div className="state-message"><span className="spinner" /> Loading relationships…</div> : relationships.length === 0 ? (
+            {loading && relationships.length === 0 ? <div className="state-message"><span className="spinner" /> Loading relationships…</div> : relationships.length === 0 ? (
               <div className="empty-state"><div className="empty-icon">⌘</div><h3>No connections yet</h3><p>Connect two memory IDs to begin exploring how your knowledge relates.</p></div>
             ) : (
               <div className="edge-list">
