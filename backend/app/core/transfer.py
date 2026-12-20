@@ -49,7 +49,7 @@ def export_memory_data(memory: MemorySystem) -> dict[str, Any]:
         memories.append({
             "memory_id": memory_id,
             "text": text,
-            "metadata": metadata,
+            "metadata": json.loads(json.dumps(metadata, ensure_ascii=False, allow_nan=False)),
             "tags": list(tags),
             "expires_at": expires_at,
             "created_at": created_at,
@@ -192,7 +192,7 @@ def import_memory_data(
     """Validate then atomically import records; conflicts are error, skip, or remap."""
     if not isinstance(memory, MemorySystem):
         raise MemoryTransferError("memory must be a MemorySystem")
-    if on_conflict not in {"error", "skip", "remap"}:
+    if not isinstance(on_conflict, str) or on_conflict not in {"error", "skip", "remap"}:
         raise MemoryTransferError("on_conflict must be 'error', 'skip', or 'remap'")
     if not isinstance(dry_run, bool):
         raise MemoryTransferError("dry_run must be a boolean")
