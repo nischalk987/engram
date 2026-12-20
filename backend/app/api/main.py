@@ -5,7 +5,8 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -105,20 +106,40 @@ def create_app(
             raise HTTPException(status_code=503, detail="memory system is not initialized")
         return memory
 
-    def require_api_key(authorization: str | None = Header(default=None)) -> None:
-        if configured_api_key is None:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                                detail="API authentication is not configured")
-        import hmac
-        expected = f"Bearer {configured_api_key}"
-        if authorization is None or not hmac.compare_digest(authorization, expected):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                                detail="Invalid or missing API credentials",
-                                headers={"WWW-Authenticate": "Bearer"})
+    bearer_scheme = HTTPBearer(auto_error=False)
 
-    def require_health_access(authorization: str | None = Header(default=None)) -> None:
+    def validate_api_key(
+        credentials: HTTPAuthorizationCredentials | None,
+    ) -> None:
+        if configured_api_key is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="API authentication is not configured",
+            )
+
+        import hmac
+
+        if (
+            credentials is None
+            or credentials.scheme.lower() != "bearer"
+            or not hmac.compare_digest(credentials.credentials, configured_api_key)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or missing API credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    def require_api_key(
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    ) -> None:
+        validate_api_key(credentials)
+
+    def require_health_access(
+        credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    ) -> None:
         if health_requires_auth:
-            require_api_key(authorization)
+            validate_api_key(credentials)
 
     memory_auth = [Depends(require_api_key)]
 
