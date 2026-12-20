@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { API_BASE_URL, memoryApi } from "./services/api";
 import type { Memory, Relationship } from "./types";
@@ -70,11 +70,6 @@ export default function App() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
-
-  const memoryById = useMemo(
-    () => new Map(memories.map((memory) => [memory.memory_id, memory])),
-    [memories],
-  );
 
   function resetForm() {
     setEditingId(null);
