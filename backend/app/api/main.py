@@ -110,13 +110,20 @@ def create_app(
     @app.exception_handler(RequestValidationError)
     async def request_validation_error_handler(request: Request, exc: RequestValidationError):
         def json_safe(value):
-            if isinstance(value, float) and not __import__("math").isfinite(value):
-                return repr(value)
+            """Convert Pydantic error details into values accepted by JSONResponse."""
+            import math
+
+            if value is None or isinstance(value, (str, int, bool)):
+                return value
+            if isinstance(value, float):
+                return value if math.isfinite(value) else repr(value)
+            if isinstance(value, BaseException):
+                return str(value)
             if isinstance(value, dict):
-                return {key: json_safe(item) for key, item in value.items()}
-            if isinstance(value, (list, tuple)):
+                return {str(key): json_safe(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple, set)):
                 return [json_safe(item) for item in value]
-            return value
+            return repr(value)
 
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
