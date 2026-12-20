@@ -52,3 +52,36 @@ The default hash provider is offline and backward-compatible. The optional
 `SentenceTransformerEmbeddingProvider` uses local model weights and is
 selected in the API with `ENGRAM_EMBEDDING_PROVIDER=sentence-transformers`.
 Use the same provider model and vector dimension for a persisted database.
+
+
+## Hybrid retrieval
+
+Use `hybrid_retrieve_text` to rank active memories using both the configured
+embedding provider and the associative memory network:
+
+```python
+results = memory.hybrid_retrieve_text(
+    "query text",
+    top_k=10,
+    semantic_weight=0.5,
+    associative_weight=0.5,
+)
+for item in results:
+    print(item.memory.memory_id, item.semantic_score,
+          item.associative_score, item.combined_score)
+```
+
+Semantic similarity is cosine similarity mapped to [0, 1]. Associative
+similarity is the proportion of matching bipolar bits between a candidate and
+the Hopfield-recalled query pattern. The combined score is the weighted sum
+of those two scores. Weights must be finite, non-negative, and sum to 1;
+the default is 0.5 semantic and 0.5 associative. Results are sorted by
+combined score, associative score, semantic score, then ascending memory ID.
+The method returns an empty tuple when no active memories exist.
+
+The HTTP equivalent is `POST /memories/retrieve/hybrid` with a JSON body
+containing `text`, optional `top_k`, `semantic_weight`,
+`associative_weight`, and `max_iterations`. The existing associative
+`POST /memories/retrieve` API remains unchanged. The hash provider remains
+the offline default, but its cosine score is not a meaningful semantic signal;
+use the optional Sentence Transformers provider for semantic similarity.
