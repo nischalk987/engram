@@ -151,6 +151,8 @@ class SQLiteMemoryStore:
                         raise SQLiteStoreError(f"database vector_size is {current}, not {vector_size}")
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='vector_size'", (str(vector_size),))
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='next_memory_id'", (str(next_memory_id),))
+                    # Capture relationships before replacing memory rows. Their foreign keys
+                    # are intentionally removed/reinserted inside this same transaction.
                     self._connection.execute("DELETE FROM memory_relationships")
                     self._connection.execute("DELETE FROM memories")
                     self._connection.executemany(
