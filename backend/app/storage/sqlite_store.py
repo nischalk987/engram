@@ -77,12 +77,8 @@ class SQLiteMemoryStore:
                     CHECK(source_memory_id <> target_memory_id),
                     UNIQUE(source_memory_id, target_memory_id, relationship_type)
                 )""")
-                next_relationship_id = self._connection.execute(
-                    "SELECT COALESCE(MAX(relationship_id), 0) + 1 FROM memory_relationships"
-                ).fetchone()[0]
                 self._connection.execute(
-                    "INSERT OR IGNORE INTO metadata(key,value) VALUES('next_relationship_id',?)",
-                    (str(next_relationship_id),),
+                    "INSERT OR IGNORE INTO metadata(key,value) VALUES('next_relationship_id','1')"
                 )
                 self._connection.execute(
                     "CREATE INDEX IF NOT EXISTS idx_relationships_source ON memory_relationships(source_memory_id)"
