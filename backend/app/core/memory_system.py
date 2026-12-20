@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .encoding import EncodingError, encode_text, normalize_text
+from .encoding import EncodingError, normalize_text
+from .embedding import EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider
 from .forgetting import ForgettingEngine, ForgettingError
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
 from ..storage.sqlite_store import SQLiteMemoryStore, SQLiteStoreError
@@ -108,11 +110,28 @@ class MemorySystem:
     """Coordinate encoding, associative storage, retrieval, and forgetting."""
 
     def __init__(
-        self, *, vector_size: int = 256, database_path: str | Path | None = None,
+        self, *, vector_size: int | None = None, database_path: str | Path | None = None,
         clock: Callable[[], float] | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
     ) -> None:
-        if isinstance(vector_size, bool) or not isinstance(vector_size, int) or vector_size <= 0:
-            raise MemorySystemError("vector_size must be a positive integer")
+        if embedding_provider is None:
+            resolved_size = 256 if vector_size is None else vector_size
+            try:
+                embedding_provider = HashEmbeddingProvider(resolved_size)
+            except EmbeddingProviderError as exc:
+                raise MemorySystemError(str(exc)) from exc
+        provider_size = getattr(embedding_provider, "dimension", None)
+        if isinstance(provider_size, bool) or not isinstance(provider_size, int) or provider_size <= 0:
+            raise MemorySystemError("embedding provider dimension must be a positive integer")
+        if vector_size is not None:
+            if isinstance(vector_size, bool) or not isinstance(vector_size, int) or vector_size <= 0:
+                raise MemorySystemError("vector_size must be a positive integer")
+            if vector_size != provider_size:
+                raise MemorySystemError(
+                    f"vector_size {vector_size} does not match embedding provider dimension {provider_size}"
+                )
+        vector_size = provider_size
+        self._embedding_provider = embedding_provider
         self._clock = clock or time.time
         self._store: SQLiteMemoryStore | None = None
         try:
@@ -261,6 +280,31 @@ class MemorySystem:
         replacement._next_memory_id = self._next_memory_id
         self._forgetting = replacement
 
+    def _encode_text(self, text: str) -> tuple[int, ...]:
+        """Encode through the configured provider and binarize for Hopfield storage."""
+        try:
+            normalized = normalize_text(text)
+            vector = self._embedding_provider.encode(normalized)
+        except (EncodingError, EmbeddingProviderError) as exc:
+            raise MemorySystemError(str(exc)) from exc
+        except Exception as exc:
+            raise MemorySystemError(f"embedding provider failed: {exc}") from exc
+        if isinstance(vector, (str, bytes)) or not isinstance(vector, Sequence):
+            raise MemorySystemError("embedding provider must return a numeric sequence")
+        if len(vector) != self.vector_size:
+            raise MemorySystemError(
+                f"embedding provider returned {len(vector)} values; expected {self.vector_size}"
+            )
+        pattern: list[int] = []
+        for value in vector:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise MemorySystemError("embedding values must be finite numbers")
+            numeric = float(value)
+            if not math.isfinite(numeric):
+                raise MemorySystemError("embedding values must be finite numbers")
+            pattern.append(1 if numeric >= 0 else -1)
+        return tuple(pattern)
+
     def _snapshot(self, memory_id: int, pattern: tuple[int, ...]) -> StoredMemory:
         return StoredMemory(
             memory_id, self._texts[memory_id], pattern,
@@ -283,7 +327,7 @@ class MemorySystem:
                   if ttl_seconds is not None else _normalize_expiration(expires_at))
         try:
             normalized = normalize_text(text)
-            pattern = tuple(encode_text(normalized, vector_size=self.vector_size))
+            pattern = self._encode_text(normalized)
         except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
         memory_id = self._next_memory_id
@@ -345,7 +389,7 @@ class MemorySystem:
         self, text: str, *, max_iterations: int = 20
     ) -> MemoryRetrievalResult:
         try:
-            pattern = encode_text(text, vector_size=self.vector_size)
+            pattern = self._encode_text(text)
         except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
         return self.retrieve(pattern, max_iterations=max_iterations)
@@ -368,7 +412,7 @@ class MemorySystem:
         new_expiry = self._expires_at[memory_id] if preserve_expiration else _normalize_expiration(expires_at)
         try:
             normalized = normalize_text(text)
-            pattern = tuple(encode_text(normalized, vector_size=self.vector_size))
+            pattern = self._encode_text(normalized)
         except EncodingError as exc:
             raise MemorySystemError(str(exc)) from exc
         old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
