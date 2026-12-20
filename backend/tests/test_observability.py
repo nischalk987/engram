@@ -39,6 +39,11 @@ class ObservabilityTests(unittest.TestCase):
         self.assertEqual(payload["request_id"], "req-1")
         self.assertEqual(payload["text"], "[REDACTED]")
 
+    def test_metrics_can_be_disabled(self):
+        metrics = OperationalMetrics(enabled=False)
+        metrics.record(status_code=500, duration_ms=99, operation="storage")
+        self.assertEqual(metrics.snapshot()["requests_total"], 0)
+
     def test_metrics_track_latency_errors_and_operation_classes(self):
         metrics = OperationalMetrics()
         metrics.record(status_code=200, duration_ms=12.5, operation="retrieval")
