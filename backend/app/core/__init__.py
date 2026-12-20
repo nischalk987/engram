@@ -10,6 +10,8 @@ from .forgetting import ForgettingEngine, ForgettingError
 from .memory_system import (HybridRetrievalResult, MemoryRelationship, MemoryRetrievalResult,
                             MemorySystem, MemorySystemError, StoredMemory)
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
+from .transfer import (ImportResult, MemoryTransferError, export_memory_data,
+                       export_memory_json, import_memory_data)
 
 __all__ = [
     "AssociationEngine", "AssociationError",
@@ -20,5 +22,6 @@ __all__ = [
     "ForgettingEngine", "ForgettingError",
     "HybridRetrievalResult", "MemoryRelationship", "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
     "RetrievalEngine", "RetrievalError", "RetrievalResult", "StoredMemory",
+    "ImportResult", "MemoryTransferError", "export_memory_data", "export_memory_json", "import_memory_data",
     "encode_text", "normalize_text",
 ]

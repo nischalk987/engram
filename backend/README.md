@@ -84,16 +84,6 @@ scores, configure the optional Sentence Transformers provider; the default
 hash provider is deterministic but its cosine scores do not represent meaning.
 
 
-### Memory importance
-
-Every memory has an importance score from 0.0 to 1.0, inclusive; the default
-is 0.5. Set `importance` in `POST /memories` or `PUT /memories/{memory_id}`.
-An omitted update value preserves the current score. Sort the list with
-`GET /memories?sort_by=importance&order=desc` (or `order=asc`). Without
-`sort_by`, memories remain in insertion order. Existing SQLite databases
-are migrated automatically and receive importance 0.5.
-
-
 ### Policy-driven consolidation
 
 Use `ConsolidationPolicy` to configure minimum access count, minimum age,
@@ -105,3 +95,35 @@ Empty eligible batches are no-ops. If any learning update fails, weights and
 pattern count are rolled back. To schedule execution, inject an application
 adapter implementing `schedule(callback)`; ENGRAM provides no background
 scheduler. See the Unified Memory Pipeline documentation.
+
+
+### Portable memory export and import
+
+The core package exports versioned JSON backups without SQLite schema details:
+
+```python
+from pathlib import Path
+from app.core import MemorySystem, export_memory_json, import_memory_data
+
+with MemorySystem(vector_size=256, database_path="data/engram.sqlite3") as memory:
+    Path("engram-backup.json").write_text(
+        export_memory_json(memory), encoding="utf-8"
+    )
+
+with MemorySystem(vector_size=256, database_path="data/restored.sqlite3") as memory:
+    backup = Path("engram-backup.json").read_text(encoding="utf-8")
+    preview = import_memory_data(memory, backup, dry_run=True)
+    result = import_memory_data(memory, backup, on_conflict="error")
+```
+
+The JSON format is named `engram-memory-export`, version 1. It preserves
+memory IDs, text, metadata, tags, expiration, creation/access history, and
+relationship edges. Import re-encodes text with the destination's configured
+embedding provider, so use a compatible provider and vector dimension.
+
+Import validates the whole document before writing and supports
+`dry_run=True`. Choose `on_conflict="error"` (default), `"skip"`, or
+`"remap"` to make ID-conflict behavior explicit. A failed persistence write
+rolls back the in-memory changes. Export files contain all memory text and
+metadata: protect them as sensitive backups, encrypt them, restrict access,
+and never commit private exports to a public repository.
