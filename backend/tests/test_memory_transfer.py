@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from app.core import MemorySystem
 from app.core.transfer import (
@@ -141,6 +142,25 @@ class MemoryTransferTests(unittest.TestCase):
             self.assertEqual(result.imported_memories, 1)
             self.assertEqual(result.skipped_relationships, 1)
             self.assertEqual(target.memory_count, 2)
+            self.assertEqual(target.list_relationships(), ())
+        finally:
+            target.close()
+
+
+    def test_failed_persistence_rolls_back_imported_records_and_ids(self):
+        target = MemorySystem(vector_size=16)
+        existing = target.store("existing")
+        before_records = target._all_records()
+        before_next_id = target._next_memory_id
+        try:
+            with patch.object(target, "_persist", side_effect=RuntimeError("disk full")):
+                with self.assertRaises(MemoryTransferError):
+                    import_memory_data(
+                        target, export_memory_data(self.source), on_conflict="remap"
+                    )
+            self.assertEqual(target._all_records(), before_records)
+            self.assertEqual(target._next_memory_id, before_next_id)
+            self.assertEqual(target.get_memory(existing.memory_id).text, "existing")
             self.assertEqual(target.list_relationships(), ())
         finally:
             target.close()
