@@ -1,0 +1,29 @@
+{
+  "dataset_name": "engram-synthetic-retrieval",
+  "version": "1.0.0",
+  "description": "Small, hand-authored synthetic facts and relevance labels for smoke-testing retrieval metrics. These examples are illustrative, not a validated semantic benchmark.",
+  "memories": [
+    {"id": "python-list", "text": "Python lists preserve insertion order and allow indexed access."},
+    {"id": "python-dict", "text": "Python dictionaries store key-value pairs and provide average constant-time lookup."},
+    {"id": "tcp-handshake", "text": "TCP establishes a connection using SYN, SYN-ACK, and ACK."},
+    {"id": "tcp-retransmit", "text": "TCP retransmits data when acknowledgements indicate packet loss or a timeout occurs."},
+    {"id": "os-round-robin", "text": "Round Robin CPU scheduling assigns each ready process a fixed time quantum."},
+    {"id": "os-deadlock", "text": "Deadlock requires mutual exclusion, hold and wait, no preemption, and circular wait."},
+    {"id": "linear-rank", "text": "The rank of a matrix equals the number of pivot positions in row echelon form."},
+    {"id": "linear-nullspace", "text": "The null space contains all vectors mapped to zero by a matrix."},
+    {"id": "git-branch", "text": "A Git branch is a movable reference to a commit."},
+    {"id": "git-merge", "text": "Git merge combines histories from different branches into the current branch."}
+  ],
+  "queries": [
+    {"id": "q-python-list", "text": "Which Python collection keeps order and supports indexes?", "relevant_memory_ids": ["python-list"]},
+    {"id": "q-python-dict", "text": "How do Python dictionaries represent and find values?", "relevant_memory_ids": ["python-dict"]},
+    {"id": "q-tcp-handshake", "text": "What are the messages used to establish TCP?", "relevant_memory_ids": ["tcp-handshake"]},
+    {"id": "q-tcp-loss", "text": "When does TCP send data again after loss?", "relevant_memory_ids": ["tcp-retransmit"]},
+    {"id": "q-round-robin", "text": "Which CPU scheduling algorithm uses a time slice?", "relevant_memory_ids": ["os-round-robin"]},
+    {"id": "q-deadlock", "text": "What are the four necessary conditions for deadlock?", "relevant_memory_ids": ["os-deadlock"]},
+    {"id": "q-matrix-rank", "text": "How can matrix rank be identified from pivots?", "relevant_memory_ids": ["linear-rank"]},
+    {"id": "q-nullspace", "text": "Which vectors does a matrix map to zero?", "relevant_memory_ids": ["linear-nullspace"]},
+    {"id": "q-git-branch", "text": "What does a Git branch point to?", "relevant_memory_ids": ["git-branch"]},
+    {"id": "q-git-merge", "text": "How do I combine two Git branch histories?", "relevant_memory_ids": ["git-merge"]}
+  ]
+}
