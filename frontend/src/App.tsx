@@ -227,7 +227,7 @@ export default function App() {
         <button className={activeTab === "memories" ? "tab active" : "tab"} onClick={() => setActiveTab("memories")}>
           <span>◈</span> Memories <span className="tab-count">{total}</span>
         </button>
-        <button className={activeTab === "relationships" ? "tab active" : "tab"} onClick={() => setActiveTab("relationships")}>
+        <button aria-label="Relationships" className={activeTab === "relationships" ? "tab active" : "tab"} onClick={() => setActiveTab("relationships")}>
           <span>⌘</span> Relationships <span className="tab-count">{relationships.length}</span>
         </button>
       </nav>
