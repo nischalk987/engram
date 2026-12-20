@@ -167,3 +167,23 @@ class MemoryRelationshipListResponse(BaseModel):
 class DeleteRelationshipResponse(BaseModel):
     relationship_id: int
     deleted: bool
+
+
+class MemoryTraversalItem(BaseModel):
+    memory_id: int
+    text: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] = Field(default_factory=list)
+    expires_at: float | None = None
+    created_at: float
+    last_accessed_at: float | None = None
+    access_count: int = 0
+    depth: int = Field(ge=1)
+
+
+class MemoryTraversalResponse(BaseModel):
+    start_memory_id: int
+    direction: str = Field(pattern="^(outgoing|incoming|both)$")
+    max_depth: int
+    items: list[MemoryTraversalItem]
+    total: int

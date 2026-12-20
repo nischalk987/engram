@@ -99,3 +99,25 @@ when storing a new memory.
 
 SQLite schema version 3 adds a nullable `expires_at` column. Existing records
 are migrated with `NULL`, preserving their permanent status.
+
+
+## Relationship graph traversal
+
+`GET /memories/{memory_id}/relationships/traverse` returns memories
+reachable from the selected starting memory using breadth-first traversal.
+The starting memory is excluded. Each returned memory appears once at its
+shortest path distance.
+
+Query parameters:
+- `direction`: `outgoing` (default), `incoming`, or `both`.
+- `max_depth`: maximum hops, 1–10 (default 1).
+- `limit`: maximum returned memories, 1–1000 (default 100).
+- `relationship_type`: repeat this parameter to include one or more of
+  `related_to`, `supports`, and `contradicts`. Omit it to include all types.
+
+Example:
+`GET /memories/1/relationships/traverse?direction=both&max_depth=3&limit=50&relationship_type=supports`
+
+The response contains the start ID, traversal settings, total count, and
+memory items with a `depth` field. Results are deterministic: shortest depth
+first, then ascending memory ID. Expired and forgotten memories are excluded.

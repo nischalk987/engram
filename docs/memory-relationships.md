@@ -33,3 +33,42 @@ with MemorySystem(vector_size=256, database_path="data/engram.sqlite3") as memor
 The database migrates schema versions 0–4 to v5. The v5 relationship table
 uses foreign keys with cascade deletion so memory cleanup is enforced by
 SQLite as well as the memory-system lifecycle.
+
+
+## Traversal
+
+`MemorySystem.traverse_relationships(memory_id, direction="outgoing", max_depth=1, limit=100, relationship_types=None)`
+performs a bounded breadth-first traversal. The start memory is not included
+in the results. Each other reachable memory appears once at its shortest hop
+distance; results are ordered by depth and then memory ID. The default
+direction follows source-to-target links. Use `incoming` to follow links
+backward or `both` to follow either direction. Relationship type filters
+accept any subset of `related_to`, `supports`, and `contradicts`.
+
+The core API accepts depths from 1 through 10 and limits from 1 through 1000.
+Expired memories and edges with expired endpoints are ignored.
+
+```python
+results = memory.traverse_relationships(
+    source.memory_id,
+    direction="both",
+    max_depth=3,
+    limit=50,
+    relationship_types=["supports", "related_to"],
+)
+for item, depth in results:
+    print(depth, item.memory_id, item.text)
+```
+
+HTTP: `GET /memories/{memory_id}/relationships/traverse`
+
+Query parameters: `direction`, `max_depth`, `limit`, and repeatable
+`relationship_type`, for example:
+
+```
+GET /memories/1/relationships/traverse?direction=both&max_depth=3&limit=50&relationship_type=supports&relationship_type=related_to
+```
+
+The read-only response includes `start_memory_id`, traversal settings,
+`total`, and result items. Each item contains the memory fields and its
+shortest-path `depth`.
