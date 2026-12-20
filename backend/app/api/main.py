@@ -84,7 +84,7 @@ def create_app(
 
     app = FastAPI(
         title="ENGRAM API",
-        description="HTTP interface for ENGRAM's persistent associative memory system.",
+        description="HTTP interface for ENGRAM's persistent memory system with pluggable embedding providers.",
         version="0.1.0",
         lifespan=lifespan,
     )
