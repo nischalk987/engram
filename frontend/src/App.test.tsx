@@ -99,6 +99,11 @@ describe("ENGRAM workspace", () => {
   it("shows relationship direction and type and allows creating/removing links", async () => {
     render(<App />);
     await screen.findAllByText("ENGRAM stores useful knowledge");
+    // loadData fetches memories and relationships together; wait for the tab
+    // count to update before switching to the relationship panel.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Relationships/ })).toHaveTextContent("1"),
+    );
     fireEvent.click(screen.getByRole("button", { name: /Relationships/ }));
     expect(await screen.findByText("supports")).toBeInTheDocument();
     expect(screen.getByText("source")).toBeInTheDocument();
