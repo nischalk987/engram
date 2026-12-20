@@ -468,6 +468,9 @@ class MemorySystem:
             raise MemorySystemError("semantic_weight and associative_weight must sum to 1")
 
         query_vector = self._embedding_vector(text)
+        self._refresh_active_memories()
+        if not self._forgetting.get_memories():
+            return ()
         query_pattern = tuple(1 if value >= 0 else -1 for value in query_vector)
         recalled = self.retrieve(query_pattern, max_iterations=max_iterations)
         recalled_pattern = tuple(recalled.retrieval.pattern)
