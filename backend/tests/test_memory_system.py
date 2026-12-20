@@ -134,6 +134,17 @@ class MemorySystemTests(unittest.TestCase):
                 with self.assertRaises(MemorySystemError):
                     system.create_relationship(source, target, kind)
 
+    def test_forgetting_source_or_target_removes_incident_relationships(self):
+        system = MemorySystem(vector_size=8)
+        a, b, c = [system.store(value) for value in ("a", "b", "c")]
+        system.create_relationship(a.memory_id, b.memory_id, "supports")
+        system.create_relationship(c.memory_id, a.memory_id, "contradicts")
+        system.forget(b.memory_id)
+        remaining = system.list_relationships()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0].source_memory_id, c.memory_id)
+        self.assertEqual(remaining[0].target_memory_id, a.memory_id)
+
     def test_forgetting_either_endpoint_cleans_relationships(self):
         system = MemorySystem(vector_size=8)
         a, b, c = [system.store(value) for value in ("a", "b", "c")]
