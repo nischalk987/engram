@@ -78,6 +78,7 @@ class HybridRetrievalTests(unittest.TestCase):
         for kwargs in (
             {"top_k": 0},
             {"top_k": True},
+            {"max_iterations": 0},
             {"semantic_weight": -0.1, "associative_weight": 1.1},
             {"semantic_weight": float("nan"), "associative_weight": 0.0},
             {"semantic_weight": True, "associative_weight": 0.0},
