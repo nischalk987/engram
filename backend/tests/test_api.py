@@ -302,10 +302,6 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["items"][0]["relationship_type"], "contradicts")
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_relationship_traversal_endpoint_returns_depth_and_order(self):
         a = self.client.post("/memories", json={"text": "api traversal a"}).json()
         b = self.client.post("/memories", json={"text": "api traversal b"}).json()
@@ -335,7 +331,9 @@ if __name__ == "__main__":
                 response = self.client.get(
                     f"/memories/{start['memory_id']}/relationships/traverse", params=params
                 )
-                self.assertEqual(response.status_code, 422 if params.get("direction") or
-                                 params.get("max_depth") or params.get("limit") or
-                                 params.get("relationship_type") else 400)
+                self.assertEqual(response.status_code, 422)
         self.assertEqual(self.client.get("/memories/999/relationships/traverse").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
