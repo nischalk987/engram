@@ -111,10 +111,14 @@ class ConsolidationEngine:
             raise ConsolidationError(f"consolidation batch failed and was rolled back: {exc}") from exc
         return ConsolidationResult(len(batch), repetitions, len(batch) * repetitions)
 
-    def consolidate_eligible(self, memories: Sequence[Any], policy: ConsolidationPolicy, *,
+    def consolidate_eligible(self, memories: Sequence[Any], policy: ConsolidationPolicyInterface, *,
                              reason: str = "policy eligibility", now: float | None = None) -> ConsolidationResult:
-        if not isinstance(policy, ConsolidationPolicy):
-            raise ConsolidationError("policy must be a ConsolidationPolicy")
+        if (not callable(getattr(policy, "select", None))
+                or not isinstance(getattr(policy, "name", None), str)
+                or isinstance(getattr(policy, "repetitions", None), bool)
+                or not isinstance(getattr(policy, "repetitions", None), int)
+                or policy.repetitions <= 0):
+            raise ConsolidationError("policy must implement name, positive repetitions, and select(memories, now=)")
         if not isinstance(reason, str) or not reason.strip():
             raise ConsolidationError("reason must be a non-empty string")
         timestamp = self._clock() if now is None else now
@@ -131,7 +135,7 @@ class ConsolidationEngine:
         self._next_run_id += 1
         return result
 
-    def schedule(self, scheduler: Scheduler, memories: Sequence[Any], policy: ConsolidationPolicy, *,
+    def schedule(self, scheduler: Scheduler, memories: Sequence[Any], policy: ConsolidationPolicyInterface, *,
                  reason: str = "scheduled policy run") -> Any:
         if not callable(getattr(scheduler, "schedule", None)):
             raise ConsolidationError("scheduler must provide schedule(callback)")
