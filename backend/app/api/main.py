@@ -54,7 +54,9 @@ def create_app(*, database_path: str | Path | None = None, vector_size: int | No
     @app.exception_handler(MemorySystemError)
     async def memory_system_error_handler(request: Request, exc: MemorySystemError):
         message = str(exc)
-        code = status.HTTP_404_NOT_FOUND if message.startswith("unknown memory_id:") else status.HTTP_400_BAD_REQUEST
+        code = status.HTTP_404_NOT_FOUND if message.startswith(
+            ("unknown memory_id:", "unknown relationship_id:")
+        ) else status.HTTP_400_BAD_REQUEST
         return JSONResponse(status_code=code, content={"detail": message})
 
     def list_response(records, limit: int, offset: int) -> MemoryListResponse:
