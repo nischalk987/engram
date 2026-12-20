@@ -138,11 +138,15 @@ class MemoryTransferTests(unittest.TestCase):
             )
             self.assertEqual(result.imported_memories, 2)
             self.assertEqual(result.imported_relationships, 1)
-            self.assertEqual(result.remapped_memory_ids, {1: 3})
+            # Both incoming IDs collide with the target's existing IDs (1 and 2),
+            # so remap must preserve both imported memories and their relationship.
+            self.assertEqual(result.remapped_memory_ids, {1: 3, 2: 4})
             self.assertEqual(result.remapped_relationship_ids, {1: 2})
             imported_edge = target.list_relationships()[-1]
             self.assertEqual(imported_edge.source_memory_id, 3)
-            self.assertEqual(imported_edge.target_memory_id, 2)
+            self.assertEqual(imported_edge.target_memory_id, 4)
+            self.assertEqual(target.get_memory(3).text, "first portable memory")
+            self.assertEqual(target.get_memory(4).text, "second portable memory")
         finally:
             target.close()
 
