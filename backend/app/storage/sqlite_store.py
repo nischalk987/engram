@@ -167,8 +167,7 @@ class SQLiteMemoryStore:
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='vector_size'", (str(vector_size),))
                     self._connection.execute("UPDATE metadata SET value=? WHERE key='next_memory_id'", (str(next_memory_id),))
                     self._connection.execute(
-                        "INSERT INTO metadata(key,value) VALUES('next_relationship_id',?) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        "UPDATE metadata SET value=? WHERE key='next_relationship_id'",
                         (str(next_relationship_id),),
                     )
                     # Capture relationships before replacing memory rows. Their foreign keys
