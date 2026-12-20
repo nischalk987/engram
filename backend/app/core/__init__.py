@@ -1,7 +1,7 @@
 """Core ENGRAM memory engines."""
 
 from .association import AssociationEngine, AssociationError
-from .consolidation import (ConsolidationEngine, ConsolidationError, ConsolidationPolicy, ConsolidationResult, Scheduler)
+from .consolidation import (ConsolidationEngine, ConsolidationError, ConsolidationPolicy, ConsolidationPolicyInterface, ConsolidationResult, Scheduler)
 from .encoding import EncodingError, encode_text, normalize_text
 from .embedding import (EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider,
                         SentenceTransformerEmbeddingProvider, create_embedding_provider)
@@ -13,7 +13,7 @@ from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
 
 __all__ = [
     "AssociationEngine", "AssociationError",
-    "ConsolidationEngine", "ConsolidationError", "ConsolidationPolicy", "ConsolidationResult", "Scheduler",
+    "ConsolidationEngine", "ConsolidationError", "ConsolidationPolicy", "ConsolidationPolicyInterface", "ConsolidationResult", "Scheduler",
     "EncodingError", "EmbeddingProvider", "EmbeddingProviderError", "HashEmbeddingProvider",
     "SentenceTransformerEmbeddingProvider", "create_embedding_provider",
     "EvaluationEngine", "EvaluationError", "EvaluationResult",
