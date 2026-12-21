@@ -95,16 +95,24 @@ class HybridRetrieveMemoryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=100_000)
     top_k: int = Field(default=10, ge=1, le=1000)
-    semantic_weight: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
-    associative_weight: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    semantic_weight: float = Field(default=0.4, ge=0, le=1, allow_inf_nan=False)
+    associative_weight: float = Field(default=0.3, ge=0, le=1, allow_inf_nan=False)
+    importance_weight: float = Field(default=0.1, ge=0, le=1, allow_inf_nan=False)
+    recency_weight: float = Field(default=0.1, ge=0, le=1, allow_inf_nan=False)
+    frequency_weight: float = Field(default=0.1, ge=0, le=1, allow_inf_nan=False)
     max_iterations: int = Field(default=20, ge=1, le=10_000)
     explain: bool = False
     tag: str | None = Field(default=None, min_length=1, max_length=100)
     min_importance: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    lifecycle_states: list[str] = Field(default_factory=lambda: ["active"])
+    created_after: float | None = None
+    created_before: float | None = None
+    memory_type: str | None = Field(default=None, min_length=1, max_length=100)
+    metadata_filters: dict[str, Any] = Field(default_factory=dict)
 
-    @field_validator("tag")
+    @field_validator("tag", "memory_type")
     @classmethod
-    def normalize_tag(cls, value: str | None) -> str | None:
+    def normalize_optional_text(cls, value):
         return value.strip() if value is not None else None
 
     @field_validator("text")
@@ -114,10 +122,22 @@ class HybridRetrieveMemoryRequest(BaseModel):
             raise ValueError("text must not be empty or whitespace-only")
         return value
 
+    @field_validator("lifecycle_states")
+    @classmethod
+    def validate_lifecycle_states(cls, value):
+        allowed = {"active", "archived", "expired"}
+        if not value or any(item not in allowed for item in value):
+            raise ValueError("lifecycle_states may contain only active, archived, expired")
+        return list(dict.fromkeys(value))
+
     @model_validator(mode="after")
-    def validate_weights(self):
-        if abs(self.semantic_weight + self.associative_weight - 1.0) > 1e-9:
-            raise ValueError("semantic_weight and associative_weight must sum to 1")
+    def validate_weights_and_time_range(self):
+        weights = (self.semantic_weight, self.associative_weight, self.importance_weight,
+                   self.recency_weight, self.frequency_weight)
+        if abs(sum(weights) - 1.0) > 1e-9:
+            raise ValueError("all ranking weights must sum to 1")
+        if self.created_after is not None and self.created_before is not None and self.created_after > self.created_before:
+            raise ValueError("created_after cannot be after created_before")
         return self
 
 
