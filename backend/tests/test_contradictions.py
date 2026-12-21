@@ -136,6 +136,25 @@ class ContradictionTests(unittest.TestCase):
             system.update_contradiction_status(item["conflict_id"], "invalid")
         self.assertEqual(system.list_contradictions()[0]["status"], "unresolved")
 
+    def test_forgetting_conflict_owner_and_target_removes_record_and_rolls_back(self):
+        system = MemorySystem(vector_size=16, contradiction_comparator=self.comparator)
+        a, b = system.store("A"), system.store("B")
+        system.detect_contradictions(b.memory_id)
+        system.forget(a.memory_id)
+        self.assertEqual(system.list_contradictions(), ())
+        self.assertEqual(system.get_memory(b.memory_id).text, "B")
+
+    def test_temporal_bounds_can_be_open_ended(self):
+        system = MemorySystem(vector_size=16, contradiction_comparator=self.comparator)
+        a = system.store("A", metadata={"valid_from": "2020-01-01T00:00:00Z"})
+        system.store("B", metadata={"valid_until": "2010-01-01T00:00:00Z"})
+        self.assertEqual(system.detect_contradictions(a.memory_id), ())
+
+    def test_detect_unknown_memory_even_without_comparator(self):
+        system = MemorySystem(vector_size=16)
+        with self.assertRaises(MemorySystemError):
+            system.detect_contradictions(999)
+
 
 if __name__ == "__main__":
     unittest.main()
