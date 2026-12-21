@@ -174,6 +174,10 @@ class HybridRetrieveMemoryResponse(BaseModel):
     top_k: int
     semantic_weight: float
     associative_weight: float
+    importance_weight: float
+    recency_weight: float
+    frequency_weight: float
+    filters: dict[str, Any] = Field(default_factory=dict)
 
 
 class MemoryResponse(BaseModel):
