@@ -102,6 +102,40 @@ class ContradictionTests(unittest.TestCase):
                 self.assertEqual(client.get("/memories/contradictions",
                                             params={"status": "dismissed"}).json()["total"], 1)
 
+    def test_invalid_and_reversed_validity_bounds_are_conservative(self):
+        system = MemorySystem(vector_size=16, contradiction_comparator=self.comparator)
+        a = system.store("A", metadata={"valid_from": "not-a-date", "valid_until": "2020-01-01"})
+        b = system.store("B", metadata={"valid_from": "2019-01-01", "valid_until": "2018-01-01"})
+        self.assertEqual(len(system.detect_contradictions(a.memory_id)), 1)
+
+    def test_expired_and_archived_memories_are_not_compared(self):
+        now = [1000.0]
+        system = MemorySystem(vector_size=16, clock=lambda: now[0],
+                              contradiction_comparator=self.comparator)
+        a = system.store("A")
+        b = system.store("B", ttl_seconds=1)
+        now[0] += 2
+        self.assertEqual(system.detect_contradictions(a.memory_id), ())
+        c = system.store("C")
+        system.transition_lifecycle(c.memory_id, "archived", reason="test")
+        self.assertEqual(system.detect_contradictions(a.memory_id), ())
+
+    def test_forgetting_either_source_removes_conflict_record(self):
+        system = MemorySystem(vector_size=16, contradiction_comparator=self.comparator)
+        a, b = system.store("A"), system.store("B")
+        system.detect_contradictions(a.memory_id)
+        system.forget(b.memory_id)
+        self.assertEqual(system.list_contradictions(), ())
+        self.assertEqual(system.get_memory(a.memory_id).text, "A")
+
+    def test_invalid_status_update_does_not_mutate_record(self):
+        system = MemorySystem(vector_size=16, contradiction_comparator=self.comparator)
+        a, b = system.store("A"), system.store("B")
+        item = system.detect_contradictions(a.memory_id)[0]
+        with self.assertRaises(MemorySystemError):
+            system.update_contradiction_status(item["conflict_id"], "invalid")
+        self.assertEqual(system.list_contradictions()[0]["status"], "unresolved")
+
 
 if __name__ == "__main__":
     unittest.main()
