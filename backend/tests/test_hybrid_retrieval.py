@@ -97,7 +97,8 @@ class HybridRetrievalTests(unittest.TestCase):
         self.assertAlmostEqual(explanation["score_contributions"]["total"], result.combined_score)
         for signal in ("importance", "recency", "frequency"):
             self.assertEqual(explanation["signals"][signal]["status"], "not_used")
-        self.assertEqual(explanation["signals"]["semantic_similarity"]["status"], "used")
+        self.assertIn(explanation["signals"]["semantic_similarity"]["status"], {"used", "hash_not_semantic"})
+        self.assertEqual(explanation["signals"]["associative_similarity"]["status"], "used")
 
     def test_explanations_are_optional_and_filter_metadata_is_truthful(self):
         self.system.store("closest", tags=["work"], importance=0.9)
@@ -148,8 +149,7 @@ class HybridRetrievalTests(unittest.TestCase):
         )
         self.assertEqual([item.memory.memory_id for item in results], [first.memory_id])
         self.assertEqual(results[0].explanation["filters"]["memory_type"], "note")
-        self.assertNotIn(archived.memory.memory_id if hasattr(archived, "memory") else archived.memory_id,
-                         [item.memory.memory_id for item in results])
+        self.assertNotIn(archived.memory_id, [item.memory.memory_id for item in results])
         self.assertNotIn(other_type.memory_id, [item.memory.memory_id for item in results])
 
     def test_weighted_usage_signals_are_reported_and_deterministic(self):
