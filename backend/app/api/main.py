@@ -19,6 +19,7 @@ from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, M
 from app.core.contradictions import ContradictionComparator
 
 from .schemas import (
+    ConsolidateMemoriesRequest, ConsolidationResponse,
     ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
     MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
     StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
@@ -334,6 +335,43 @@ def create_app(
             previous_version_id=payload.get("previous_version_id"),
             reason=payload.get("reason"),
         )
+
+        @app.post("/memories/consolidate", response_model=ConsolidationResponse,
+              status_code=201, tags=["consolidation"], dependencies=memory_auth)
+    def consolidate_memories(
+        payload: ConsolidateMemoriesRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> ConsolidationResponse:
+        try:
+            result, replayed = memory.consolidate_memories(
+                payload.source_memory_ids, payload.text, metadata=payload.metadata,
+                tags=payload.tags, importance=payload.importance,
+                source_lifecycle=payload.source_lifecycle,
+                idempotency_key=payload.idempotency_key,
+            )
+        except MemorySystemError as exc:
+            message = str(exc)
+            if message.startswith("consolidation conflict:"):
+                raise HTTPException(status_code=409, detail=message) from exc
+            if message.startswith("unknown source memory IDs:"):
+                raise HTTPException(status_code=404, detail=message) from exc
+            if message.startswith("inactive source memory IDs:"):
+                raise HTTPException(status_code=409, detail=message) from exc
+            raise HTTPException(status_code=400, detail=message) from exc
+        provenance = (result.metadata or {}).get("_engram_consolidation", {})
+        return ConsolidationResponse(
+            memory=MemoryResponse(
+                memory_id=result.memory_id, text=result.text, pattern=list(result.pattern),
+                metadata=result.metadata or {}, tags=list(result.tags),
+                expires_at=result.expires_at, created_at=result.created_at,
+                last_accessed_at=result.last_accessed_at, access_count=result.access_count,
+                importance=result.importance,
+            ),
+            source_memory_ids=list(provenance.get("source_memory_ids", [])),
+            consolidated_at=float(provenance.get("created_at", result.created_at)),
+            replayed=replayed,
+        )
+
 
     @app.post("/memories/{memory_id}/supersede", response_model=MemoryResponse,
               status_code=201, tags=["memories"], dependencies=memory_auth)
