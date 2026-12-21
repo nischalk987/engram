@@ -607,100 +607,179 @@ class MemorySystem:
         text: str,
         *,
         top_k: int = 10,
-        semantic_weight: float = 0.5,
-        associative_weight: float = 0.5,
+        semantic_weight: float = 0.4,
+        associative_weight: float = 0.3,
+        importance_weight: float = 0.1,
+        recency_weight: float = 0.1,
+        frequency_weight: float = 0.1,
         max_iterations: int = 20,
         explain: bool = False,
         tag: str | None = None,
         min_importance: float | None = None,
+        lifecycle_states: Sequence[str] = ("active",),
+        created_after: float | None = None,
+        created_before: float | None = None,
+        memory_type: str | None = None,
+        metadata_filters: Mapping[str, Any] | None = None,
+        now: float | None = None,
     ) -> tuple[HybridRetrievalResult, ...]:
-        """Rank active memories using weighted semantic and associative similarity.
+        """Filter eligible memories, then rank with deterministic weighted signals.
 
-        Weights must be finite, non-negative, and sum to 1. Semantic similarity
-        is cosine similarity mapped to [0, 1]. Associative similarity is the
-        fraction of equal bipolar bits between a memory and the Hopfield-recalled
-        query pattern. Ties are resolved by memory ID in ascending order.
+        Signal values are normalized to [0, 1]. Recency is exponential decay
+        with a 30-day half-life; frequency is log-normalized against the
+        maximum access count in the eligible candidate set. Missing usage
+        metadata contributes zero and is marked unavailable in explanations.
         """
         if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
             raise MemorySystemError("top_k must be a positive integer")
         if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations <= 0:
             raise MemorySystemError("max_iterations must be a positive integer")
-        normalized_weights: list[float] = []
-        for name, value in (("semantic_weight", semantic_weight),
-                            ("associative_weight", associative_weight)):
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise MemorySystemError(f"{name} must be a finite non-negative number")
-            try:
-                number = float(value)
-            except (OverflowError, ValueError):
-                raise MemorySystemError(f"{name} must be a finite non-negative number")
-            if not math.isfinite(number) or number < 0:
-                raise MemorySystemError(f"{name} must be a finite non-negative number")
-            normalized_weights.append(number)
-        semantic_weight, associative_weight = normalized_weights
-        if not math.isclose(semantic_weight + associative_weight, 1.0,
-                            rel_tol=0.0, abs_tol=1e-9):
-            raise MemorySystemError("semantic_weight and associative_weight must sum to 1")
-
         if not isinstance(explain, bool):
             raise MemorySystemError("explain must be a boolean")
+        weights = {}
+        for name, value in (
+            ("semantic", semantic_weight), ("associative", associative_weight),
+            ("importance", importance_weight), ("recency", recency_weight),
+            ("frequency", frequency_weight),
+        ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise MemorySystemError(f"{name}_weight must be a finite non-negative number")
+            number = float(value)
+            if not math.isfinite(number) or number < 0 or number > 1:
+                raise MemorySystemError(f"{name}_weight must be between 0 and 1")
+            weights[name] = number
+        if not math.isclose(sum(weights.values()), 1.0, rel_tol=0.0, abs_tol=1e-9):
+            raise MemorySystemError("all ranking weights must sum to 1")
         if tag is not None and (not isinstance(tag, str) or not tag.strip()):
             raise MemorySystemError("tag must be a non-empty string")
         if min_importance is not None:
             min_importance = _normalize_importance(min_importance)
+        for name, value in (("created_after", created_after), ("created_before", created_before)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))):
+                raise MemorySystemError(f"{name} must be a finite timestamp or null")
+        if created_after is not None and created_before is not None and created_after > created_before:
+            raise MemorySystemError("created_after cannot be after created_before")
+        if not isinstance(lifecycle_states, Sequence) or isinstance(lifecycle_states, (str, bytes)) or not lifecycle_states:
+            raise MemorySystemError("lifecycle_states must be a non-empty sequence")
+        allowed_states = {"active", "archived", "expired"}
+        normalized_states = []
+        for state in lifecycle_states:
+            if not isinstance(state, str) or state.strip().lower() not in allowed_states:
+                raise MemorySystemError("lifecycle_states may contain only active, archived, expired")
+            normalized = state.strip().lower()
+            if normalized not in normalized_states:
+                normalized_states.append(normalized)
+        if metadata_filters is not None and not isinstance(metadata_filters, Mapping):
+            raise MemorySystemError("metadata_filters must be an object or null")
+        normalized_metadata_filters = _normalize_metadata(metadata_filters)
+        if memory_type is not None and (not isinstance(memory_type, str) or not memory_type.strip()):
+            raise MemorySystemError("memory_type must be a non-empty string or null")
+
+        current_time = float(self._clock() if now is None else now)
+        if not math.isfinite(current_time):
+            raise MemorySystemError("now must be a finite timestamp")
         normalized_tag = tag.strip().casefold() if tag is not None else None
         applied_filters = {
             "tag": normalized_tag, "min_importance": min_importance,
-            "active_only": True, "expiration_excluded": True,
+            "lifecycle_states": normalized_states,
+            "created_after": created_after, "created_before": created_before,
+            "memory_type": memory_type.strip().casefold() if memory_type else None,
+            "metadata": normalized_metadata_filters,
+            "expiration_excluded": True,
         }
-        query_vector = self._embedding_vector(text)
-        self._refresh_active_memories()
-        if not self._forgetting.get_memories():
-            return ()
-        query_pattern = tuple(1 if value >= 0 else -1 for value in query_vector)
-        recalled = self.retrieve(query_pattern, max_iterations=max_iterations)
-        recalled_pattern = tuple(recalled.retrieval.pattern)
-        self._refresh_active_memories()
 
-        ranked: list[HybridRetrievalResult] = []
+        self._refresh_active_memories()
+        eligible_ids = []
         for memory_id in sorted(self._patterns):
-            if self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
+            state = self._lifecycle_record(memory_id).state.value
+            expired_by_time = self._is_expired(memory_id, current_time)
+            if state not in normalized_states or state in {"deleted", "expired"} or expired_by_time:
+                continue
+            created = self._created_at.get(memory_id)
+            if created_after is not None and (created is None or created < float(created_after)):
+                continue
+            if created_before is not None and (created is None or created > float(created_before)):
                 continue
             if normalized_tag is not None and normalized_tag not in {item.casefold() for item in self._tags[memory_id]}:
                 continue
-            if min_importance is not None and self._importance[memory_id] < min_importance:
+            if min_importance is not None and self._importance.get(memory_id, 0.5) < min_importance:
                 continue
+            metadata = self._metadata.get(memory_id, {})
+            if memory_type is not None and str(metadata.get("type", "")).casefold() != memory_type.strip().casefold():
+                continue
+            if any(metadata.get(key) != value for key, value in normalized_metadata_filters.items()):
+                continue
+            eligible_ids.append(memory_id)
+        if not eligible_ids:
+            return ()
+
+        query_vector = self._embedding_vector(text)
+        query_pattern = tuple(1 if value >= 0 else -1 for value in query_vector)
+        # Build recall weights only from eligible memories; filtered-out memories
+        # cannot influence the associative score of an eligible candidate.
+        from .association import AssociationEngine
+        from .retrieval import RetrievalEngine
+        temporary_association = AssociationEngine(self.vector_size)
+        for memory_id in eligible_ids:
+            temporary_association.learn(self._patterns[memory_id])
+        recalled = RetrievalEngine(temporary_association.get_weights()).retrieve(
+            query_pattern, max_iterations=max_iterations
+        )
+        recalled_pattern = tuple(recalled.pattern)
+
+        max_frequency = max((self._access_count.get(mid, 0) for mid in eligible_ids), default=0)
+        ranked = []
+        half_life = 30.0 * 24.0 * 60.0 * 60.0
+        for memory_id in eligible_ids:
             memory = self._snapshot(memory_id, self._patterns[memory_id])
             candidate_vector = self._embedding_vector(memory.text)
+            provider_name = type(self._embedding_provider).__name__
+            semantic_available = provider_name != "HashEmbeddingProvider"
             semantic = self._cosine_similarity(query_vector, candidate_vector)
             associative = sum(a == b for a, b in zip(self._patterns[memory_id], recalled_pattern)) / self.vector_size
-            semantic_contribution = float(semantic_weight) * semantic
-            associative_contribution = float(associative_weight) * associative
-            combined = semantic_contribution + associative_contribution
+            importance = memory.importance
+            accessed_at = self._last_accessed_at.get(memory_id)
+            recency = math.exp(-math.log(2) * max(0.0, current_time - accessed_at) / half_life) if accessed_at is not None else 0.0
+            access_count = self._access_count.get(memory_id)
+            frequency = math.log1p(access_count) / math.log1p(max_frequency) if access_count is not None and max_frequency > 0 else 0.0
+            values = {"semantic": semantic, "associative": associative, "importance": importance, "recency": recency, "frequency": frequency}
+            available = {
+                "semantic": semantic_available, "associative": True, "importance": True,
+                "recency": accessed_at is not None, "frequency": access_count is not None and max_frequency > 0,
+            }
+            contributions = {name: weights[name] * values[name] for name in weights}
+            combined = sum(contributions.values())
             explanation = None
             if explain:
                 related = []
                 for edge in self.list_relationships(memory.memory_id):
                     other_id = edge.target_memory_id if edge.source_memory_id == memory.memory_id else edge.source_memory_id
                     related.append({
-                        "relationship_id": edge.relationship_id,
-                        "source_memory_id": edge.source_memory_id,
-                        "target_memory_id": edge.target_memory_id,
-                        "relationship_type": edge.relationship_type,
+                        "relationship_id": edge.relationship_id, "source_memory_id": edge.source_memory_id,
+                        "target_memory_id": edge.target_memory_id, "relationship_type": edge.relationship_type,
                         "related_memory_id": other_id,
                     })
+                signals = {
+                    name: {"value": values[name], "weight": weights[name], "contribution": contributions[name],
+                           "status": "used" if available[name] and weights[name] > 0 else ("unavailable" if not available[name] else "zero_weight")}
+                    for name in values
+                }
+                signals["semantic_similarity"] = {
+                    "value": semantic, "weight": weights["semantic"],
+                    "contribution": contributions["semantic"], "provider": provider_name,
+                    "status": "hash_not_semantic" if not semantic_available else signals["semantic"]["status"],
+                }
+                signals["associative_similarity"] = {
+                    "value": associative, "weight": weights["associative"],
+                    "contribution": contributions["associative"], "status": signals["associative"]["status"],
+                }
+                signals.pop("semantic", None)
+                signals.pop("associative", None)
+                signals["relationship_context"] = {"value": related, "status": "context_only" if related else "unavailable"}
                 explanation = {
-                    "ranking_method": "weighted_hybrid_v1",
-                    "score_formula": "semantic_weight * semantic_score + associative_weight * associative_score",
-                    "signals": {
-                        "semantic_similarity": {"value": semantic, "weight": float(semantic_weight), "contribution": semantic_contribution, "status": "used"},
-                        "associative_similarity": {"value": associative, "weight": float(associative_weight), "contribution": associative_contribution, "status": "used"},
-                        "importance": {"value": memory.importance, "status": "not_used"},
-                        "recency": {"value": None, "status": "not_used"},
-                        "frequency": {"value": None, "status": "not_used"},
-                        "relationship_context": {"value": related, "status": "context_only" if related else "unavailable"},
-                    },
-                    "score_contributions": {"semantic": semantic_contribution, "associative": associative_contribution, "total": combined},
+                    "ranking_method": "context_weighted_hybrid_v2",
+                    "score_formula": "sum(weight[signal] * normalized_signal[signal])",
+                    "signals": signals, "score_contributions": {**contributions, "total": combined},
                     "filters": {**applied_filters, "candidate_passed": True},
                     "supporting_source_memory_ids": sorted({
                         mid for item in related if item["relationship_type"] == "supports"
@@ -710,9 +789,7 @@ class MemorySystem:
                     "tie_break": ["combined_score_desc", "associative_score_desc", "semantic_score_desc", "memory_id_asc"],
                 }
             ranked.append(HybridRetrievalResult(memory, semantic, associative, combined, explanation))
-
-        ranked.sort(key=lambda item: (-item.combined_score, -item.associative_score,
-                                      -item.semantic_score, item.memory.memory_id))
+        ranked.sort(key=lambda item: (-item.combined_score, -item.associative_score, -item.semantic_score, item.memory.memory_id))
         return tuple(ranked[:top_k])
 
     def discover_consolidation_candidates(self, similarity_provider, *, config=None, now=None):

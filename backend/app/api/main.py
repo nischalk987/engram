@@ -391,10 +391,18 @@ def create_app(
             top_k=payload.top_k,
             semantic_weight=payload.semantic_weight,
             associative_weight=payload.associative_weight,
+            importance_weight=payload.importance_weight,
+            recency_weight=payload.recency_weight,
+            frequency_weight=payload.frequency_weight,
             max_iterations=payload.max_iterations,
             explain=payload.explain,
             tag=payload.tag,
             min_importance=payload.min_importance,
+            lifecycle_states=payload.lifecycle_states,
+            created_after=payload.created_after,
+            created_before=payload.created_before,
+            memory_type=payload.memory_type,
+            metadata_filters=payload.metadata_filters,
         )
         return HybridRetrieveMemoryResponse(
             items=[
@@ -412,6 +420,18 @@ def create_app(
             top_k=payload.top_k,
             semantic_weight=payload.semantic_weight,
             associative_weight=payload.associative_weight,
+            importance_weight=payload.importance_weight,
+            recency_weight=payload.recency_weight,
+            frequency_weight=payload.frequency_weight,
+            filters={
+                "lifecycle_states": payload.lifecycle_states,
+                "created_after": payload.created_after,
+                "created_before": payload.created_before,
+                "memory_type": payload.memory_type,
+                "metadata_filters": payload.metadata_filters,
+                "tag": payload.tag,
+                "min_importance": payload.min_importance,
+            },
         )
 
     @app.post("/memories/relationships", response_model=MemoryRelationshipResponse,

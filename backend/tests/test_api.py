@@ -561,5 +561,33 @@ class MemoryApiTests(unittest.TestCase):
             self.assertEqual(unauthenticated.get("/metrics").status_code, 401)
 
 
+    def test_hybrid_retrieval_accepts_extended_weights_and_filters(self):
+        saved = self.client.post("/memories", json={
+            "text": "api filtered note", "metadata": {"type": "note", "tenant": "alpha"},
+            "importance": 0.9, "tags": ["work"],
+        }).json()
+        self.client.post("/memories", json={
+            "text": "api excluded event", "metadata": {"type": "event", "tenant": "alpha"},
+        })
+        response = self.client.post("/memories/retrieve/hybrid", json={
+            "text": "api", "explain": True, "memory_type": "note",
+            "metadata_filters": {"tenant": "alpha"},
+            "semantic_weight": 0.2, "associative_weight": 0.2,
+            "importance_weight": 0.2, "recency_weight": 0.2, "frequency_weight": 0.2,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([item["memory_id"] for item in response.json()["items"]], [saved["memory_id"]])
+        self.assertEqual(response.json()["items"][0]["explanation"]["ranking_method"],
+                         "context_weighted_hybrid_v2")
+        self.assertAlmostEqual(response.json()["importance_weight"], 0.2)
+
+    def test_hybrid_retrieval_rejects_invalid_weight_sum_and_lifecycle_state(self):
+        base = {"text": "query", "semantic_weight": 0.5, "associative_weight": 0.5,
+                "importance_weight": 0.1}
+        self.assertEqual(self.client.post("/memories/retrieve/hybrid", json=base).status_code, 422)
+        invalid = {"text": "query", "lifecycle_states": ["deleted"]}
+        self.assertEqual(self.client.post("/memories/retrieve/hybrid", json=invalid).status_code, 422)
+
+
 if __name__ == "__main__":
     unittest.main()
