@@ -317,6 +317,18 @@ def create_app(
                               created_at=stored.created_at, last_accessed_at=stored.last_accessed_at,
                               access_count=stored.access_count, importance=stored.importance)
 
+    def temporal_version_item(memory: MemorySystem, item) -> TemporalVersionItem:
+        payload = memory._temporal_payload(item.memory_id)
+        return TemporalVersionItem(
+            memory_id=item.memory_id, text=item.text, metadata=item.metadata or {},
+            created_at=item.created_at,
+            valid_from=float(payload.get("valid_from", item.created_at)),
+            valid_until=payload.get("valid_until"),
+            recorded_at=payload.get("recorded_at"),
+            previous_version_id=payload.get("previous_version_id"),
+            reason=payload.get("reason"),
+        )
+
     @app.post("/memories/{memory_id}/supersede", response_model=MemoryResponse,
               status_code=201, tags=["memories"], dependencies=memory_auth)
     def supersede_memory(
@@ -344,8 +356,8 @@ def create_app(
         memory: MemorySystem = Depends(get_memory_system),
     ) -> TemporalResolveResponse:
         result = memory.resolve_temporal_fact(memory_id, as_of=payload.as_of)
-        selected = None if result.selected is None else temporal_version_item(result.selected)
-        candidates = [temporal_version_item(item) for item in result.candidates]
+        selected = None if result.selected is None else temporal_version_item(memory, result.selected)
+        candidates = [temporal_version_item(memory, item) for item in result.candidates]
         return TemporalResolveResponse(
             status=result.status, as_of=result.as_of, selected=selected, candidates=candidates
         )
@@ -355,7 +367,7 @@ def create_app(
         memory_id: int, memory: MemorySystem = Depends(get_memory_system),
     ) -> dict:
         versions = memory.get_temporal_history(memory_id)
-        return {"items": [temporal_version_item(item) for item in versions], "total": len(versions)}
+        return {"items": [temporal_version_item(memory, item) for item in versions], "total": len(versions)}
 
     @app.post("/memories/{memory_id}/contradictions/detect",
               response_model=DetectContradictionsResponse, tags=["contradictions"], dependencies=memory_auth)
