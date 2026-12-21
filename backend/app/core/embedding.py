@@ -67,7 +67,10 @@ class SentenceTransformerEmbeddingProvider:
             ) from exc
         try:
             self._model = SentenceTransformer(model_name.strip())
-            self._dimension = int(self._model.get_sentence_embedding_dimension())
+            get_dimension = getattr(self._model, "get_embedding_dimension", None)
+            if get_dimension is None:
+                get_dimension = self._model.get_sentence_embedding_dimension
+            self._dimension = int(get_dimension())
         except Exception as exc:
             raise EmbeddingProviderError(f"could not load embedding model: {exc}") from exc
         if self._dimension <= 0:
