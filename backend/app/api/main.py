@@ -16,6 +16,7 @@ from app.observability import OperationalMetrics, configure_logging, request_id_
 
 from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, MemorySystemError,
                       create_embedding_provider)
+from app.core.contradictions import ContradictionComparator
 
 from .schemas import (
     ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
@@ -24,6 +25,7 @@ from .schemas import (
     MemoryRelationshipResponse, MemoryRelationshipListResponse, DeleteRelationshipResponse,
     MemoryTraversalResponse, HybridRetrieveMemoryRequest, HybridRetrieveMemoryResponse,
     AddEvidenceRequest, SetConfidenceRequest, MemoryConfidenceResponse,
+    DetectContradictionsResponse, ContradictionListResponse, UpdateContradictionStatusRequest,
 )
 
 
@@ -38,6 +40,8 @@ def create_app(
     embedding_provider: EmbeddingProvider | None = None,
     api_key: str | None = None,
     protect_health: bool | None = None,
+    contradiction_comparator: ContradictionComparator | None = None,
+    contradiction_threshold: float = 0.7,
 ) -> FastAPI:
     configured_api_key = api_key if api_key is not None else os.getenv("ENGRAM_API_KEY")
     if configured_api_key is not None and not configured_api_key.strip():
@@ -91,7 +95,9 @@ def create_app(
     async def lifespan(app: FastAPI):
         resolved_path.parent.mkdir(parents=True, exist_ok=True)
         memory = MemorySystem(vector_size=configured_size, database_path=resolved_path,
-                              embedding_provider=embedding_provider)
+                              embedding_provider=embedding_provider,
+                              contradiction_comparator=contradiction_comparator,
+                              contradiction_threshold=contradiction_threshold)
         app.state.memory_system = memory
         try:
             yield
@@ -280,6 +286,32 @@ def create_app(
                               tags=list(stored.tags), expires_at=stored.expires_at,
                               created_at=stored.created_at, last_accessed_at=stored.last_accessed_at,
                               access_count=stored.access_count, importance=stored.importance)
+
+    @app.post("/memories/{memory_id}/contradictions/detect",
+              response_model=DetectContradictionsResponse, tags=["contradictions"], dependencies=memory_auth)
+    def detect_memory_contradictions(
+        memory_id: int, memory: MemorySystem = Depends(get_memory_system)
+    ) -> DetectContradictionsResponse:
+        items = memory.detect_contradictions(memory_id)
+        return DetectContradictionsResponse(items=list(items), total=len(items))
+
+    @app.get("/memories/contradictions", response_model=ContradictionListResponse,
+             tags=["contradictions"], dependencies=memory_auth)
+    def list_memory_contradictions(
+        status_filter: str | None = Query(default=None, alias="status",
+            pattern="^(unresolved|confirmed|resolved|dismissed)$"),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> ContradictionListResponse:
+        items = memory.list_contradictions(status=status_filter)
+        return ContradictionListResponse(items=list(items), total=len(items))
+
+    @app.patch("/memories/contradictions/{conflict_id}",
+               response_model=dict, tags=["contradictions"], dependencies=memory_auth)
+    def update_memory_contradiction(
+        conflict_id: str, payload: UpdateContradictionStatusRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> dict:
+        return memory.update_contradiction_status(conflict_id, payload.status)
 
     @app.get("/memories", response_model=MemoryListResponse, tags=["memories"], dependencies=memory_auth)
     def list_memories(
