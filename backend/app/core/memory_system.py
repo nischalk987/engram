@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .confidence import ConfidenceError, ConfidencePolicy, MemoryConfidence, evaluate_confidence, normalize_evidence
 from .encoding import EncodingError, normalize_text
 from .embedding import EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider
 from .forgetting import ForgettingEngine, ForgettingError
@@ -463,6 +464,8 @@ class MemorySystem:
         tags: Sequence[str] | None = None, ttl_seconds: int | float | None = None,
         expires_at: int | float | None = None,
         importance: int | float = 0.5,
+        user_confidence: int | float | None = None,
+        system_confidence: int | float = 0.5,
     ) -> StoredMemory:
         """Store text with optional expiration and a 0-to-1 importance score."""
         if ttl_seconds is not None and expires_at is not None:
@@ -470,6 +473,19 @@ class MemorySystem:
         normalized_metadata = _normalize_metadata(metadata)
         normalized_tags = _normalize_tags(tags)
         normalized_importance = _normalize_importance(importance)
+        if user_confidence is not None or system_confidence != 0.5:
+            try:
+                existing_confidence = normalized_metadata.get("_engram_confidence", {})
+                if not isinstance(existing_confidence, Mapping):
+                    raise ConfidenceError("metadata _engram_confidence must be an object")
+                normalized_metadata["_engram_confidence"] = {
+                    "user_confidence": user_confidence if user_confidence is not None else existing_confidence.get("user_confidence"),
+                    "system_confidence": system_confidence,
+                    "evidence": existing_confidence.get("evidence", []),
+                }
+                evaluate_confidence(1, normalized_metadata["_engram_confidence"])
+            except ConfidenceError as exc:
+                raise MemorySystemError(str(exc)) from exc
         expiry = (_expiration_from_ttl(ttl_seconds, self._clock())
                   if ttl_seconds is not None else _normalize_expiration(expires_at))
         try:
@@ -694,6 +710,100 @@ class MemorySystem:
             self._refresh_active_memories()
             raise
         return self._snapshot(memory_id, pattern)
+
+    def get_confidence(self, memory_id: int, *, policy: ConfidencePolicy | None = None) -> MemoryConfidence:
+        """Inspect user/system confidence and evidence without changing memory identity."""
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        payload = self._metadata[memory_id].get("_engram_confidence", {})
+        try:
+            policy_data = payload.get("confidence_policy", {})
+            selected_policy = policy or (ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy())
+            return evaluate_confidence(memory_id, payload, selected_policy)
+        except (ConfidenceError, TypeError) as exc:
+            raise MemorySystemError(str(exc)) from exc
+
+    def add_evidence(
+        self, memory_id: int, *, kind: str, source_memory_id: int | None = None,
+        source_type: str = "unspecified", provenance: str = "",
+        strength: int | float = 1.0, policy: ConfidencePolicy | None = None,
+    ) -> MemoryConfidence:
+        """Append provenance-bearing evidence and deterministically refresh certainty."""
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        if source_memory_id is not None and (
+            isinstance(source_memory_id, bool) or not isinstance(source_memory_id, int)
+            or source_memory_id not in self._patterns
+        ):
+            raise MemorySystemError(f"unknown memory_id: {source_memory_id}")
+        confidence_policy = policy or ConfidencePolicy()
+        previous = dict(self._metadata[memory_id])
+        previous_relationships = dict(self._relationships)
+        previous_relationship_next = self._next_relationship_id
+        payload = dict(previous.get("_engram_confidence", {}))
+        payload.setdefault("user_confidence", None)
+        payload.setdefault("system_confidence", 0.5)
+        payload.setdefault("evidence", [])
+        try:
+            item = normalize_evidence({
+                "kind": kind, "source_memory_id": source_memory_id,
+                "source_type": source_type, "provenance": provenance,
+                "strength": strength, "timestamp": self._clock(),
+            }, now=self._clock())
+            payload["evidence"] = list(payload["evidence"]) + [item]
+            evaluated = evaluate_confidence(memory_id, payload, confidence_policy)
+            payload["system_confidence"] = evaluated.system_confidence
+            payload["confidence_policy"] = {
+                "support_weight": confidence_policy.support_weight,
+                "conflict_weight": confidence_policy.conflict_weight,
+                "review_threshold": confidence_policy.review_threshold,
+                "max_system_delta": confidence_policy.max_system_delta,
+            }
+        except ConfidenceError as exc:
+            raise MemorySystemError(str(exc)) from exc
+        self._metadata[memory_id]["_engram_confidence"] = payload
+        try:
+            if source_memory_id is not None and source_memory_id != memory_id:
+                self.create_relationship(memory_id, source_memory_id, kind)
+            self._persist()
+        except Exception as exc:
+            self._metadata[memory_id] = previous
+            self._relationships = previous_relationships
+            self._next_relationship_id = previous_relationship_next
+            self._refresh_active_memories()
+            if isinstance(exc, MemorySystemError):
+                raise
+            raise MemorySystemError(str(exc)) from exc
+        return self.get_confidence(memory_id, policy=confidence_policy)
+
+    def set_user_confidence(self, memory_id: int, value: int | float | None) -> MemoryConfidence:
+        """Set the separately recorded user-declared confidence (0 to 1 or null)."""
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        payload = dict(self._metadata[memory_id].get("_engram_confidence", {}))
+        payload.setdefault("user_confidence", None)
+        payload.setdefault("system_confidence", 0.5)
+        payload.setdefault("evidence", [])
+        payload["user_confidence"] = value
+        try:
+            policy_data = payload.get("confidence_policy", {})
+            policy = ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy()
+            evaluate_confidence(memory_id, payload, policy)
+        except (ConfidenceError, TypeError) as exc:
+            raise MemorySystemError(str(exc)) from exc
+        previous = self._metadata[memory_id].get("_engram_confidence")
+        self._metadata[memory_id]["_engram_confidence"] = payload
+        try:
+            self._persist()
+        except MemorySystemError:
+            if previous is None:
+                self._metadata[memory_id].pop("_engram_confidence", None)
+            else:
+                self._metadata[memory_id]["_engram_confidence"] = previous
+            raise
+        policy_data = payload.get("confidence_policy", {})
+        policy = ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy()
+        return self.get_confidence(memory_id, policy=policy)
 
     def create_relationship(self, source_memory_id: int, target_memory_id: int,
                             relationship_type: str = "related_to") -> MemoryRelationship:

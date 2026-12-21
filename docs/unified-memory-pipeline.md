@@ -225,3 +225,54 @@ semantic model, vector index, or another documented similarity implementation.
 No memory content is logged or included in candidate summaries; candidate
 evidence contains IDs, scores, and reason codes only. Candidate discovery
 does not perform a merge or mutate stored records.
+
+## Memory confidence and evidence
+
+Confidence is uncertainty metadata, not a truth guarantee. ENGRAM keeps three
+signals distinct:
+
+- user_confidence: an optional 0-to-1 value explicitly declared by a user.
+- system_confidence: a 0-to-1 estimate maintained by the configured evidence
+  policy. It is an application estimate, not a calibrated probability.
+- evidence_strength: the balance of supporting evidence among the distinct
+  evidence sources represented in the record. With no evidence it is 0.5,
+  meaning unknown rather than certain.
+
+Each evidence item stores its kind (supports or contradicts), optional
+source_memory_id, source type, provenance description, bounded strength,
+and Unix timestamp. Source memory IDs identify the original stored memory;
+adding evidence does not replace or re-key that memory. Repeated evidence from
+the same source ID is counted once when aggregating strength, using that
+source's strongest item per polarity. Evidence history itself is retained.
+
+ConfidencePolicy makes the estimator deterministic and configurable.
+Defaults add 0.20 per unit supporting source and subtract 0.35 per unit
+conflicting source. The net adjustment is capped to plus or minus 0.5 per
+evidence update, then the system estimate is clamped to [0, 1]. Evidence
+balance is reported separately and is not mixed into the system estimate. A memory is marked needs_review
+when conflicting evidence exists and either the estimated score is below
+0.35 or conflict strength is at least support strength. This rule is a
+review signal, not an automatic verdict or deletion.
+
+Python API: get_confidence(memory_id), set_user_confidence(memory_id, value),
+and add_evidence(memory_id, kind=..., source_memory_id=..., source_type=...,
+provenance=..., strength=..., policy=...). All scores and strengths must be
+finite numbers in [0, 1]; booleans are not accepted as numbers. Existing
+records without confidence metadata are treated as unspecified user
+confidence, system estimate 0.5, and no evidence.
+
+Authenticated HTTP endpoints:
+- GET /memories/{memory_id}/confidence inspects the current confidence record.
+- PUT /memories/{memory_id}/confidence sets user_confidence (send null to
+  clear the user-declared value).
+- POST /memories/{memory_id}/evidence appends one evidence item.
+
+Confidence/evidence metadata is persisted with the existing memory metadata,
+so no SQLite schema migration is required. Confidence is inspectable by
+memory ID without changing that memory's identity. Current hybrid ranking is
+not silently modified by confidence: applications can inspect confidence and
+apply their retrieval policy explicitly. Contradictory evidence is also
+represented in the existing typed relationship graph when a source memory ID
+is provided. No automated system can infer truth from these scores alone;
+source quality, independence, recency, and domain context still require
+application judgement.

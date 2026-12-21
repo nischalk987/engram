@@ -12,6 +12,8 @@ class StoreMemoryRequest(BaseModel):
     ttl_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     importance: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False, strict=True)
+    user_confidence: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
+    system_confidence: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False, strict=True)
 
     @model_validator(mode="after")
     def validate_expiration_options(self):
@@ -231,3 +233,29 @@ class MemoryTraversalResponse(BaseModel):
     max_depth: int
     items: list[MemoryTraversalItem]
     total: int
+
+
+class AddEvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(pattern="^(supports|contradicts)$")
+    source_memory_id: int | None = Field(default=None, gt=0, strict=True)
+    source_type: str = Field(default="unspecified", min_length=1, max_length=100)
+    provenance: str = Field(default="", max_length=2000)
+    strength: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False, strict=True)
+
+
+class SetConfidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_confidence: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
+
+
+class MemoryConfidenceResponse(BaseModel):
+    memory_id: int
+    user_confidence: float | None
+    system_confidence: float
+    evidence_strength: float
+    evidence_count: int
+    supporting_count: int
+    conflicting_count: int
+    needs_review: bool
+    evidence: list[dict[str, Any]]

@@ -23,6 +23,7 @@ from .schemas import (
     StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
     MemoryRelationshipResponse, MemoryRelationshipListResponse, DeleteRelationshipResponse,
     MemoryTraversalResponse, HybridRetrieveMemoryRequest, HybridRetrieveMemoryResponse,
+    AddEvidenceRequest, SetConfidenceRequest, MemoryConfidenceResponse,
 )
 
 
@@ -273,7 +274,7 @@ def create_app(
 
     @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"], dependencies=memory_auth)
     def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
-        stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags, ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at, importance=payload.importance)
+        stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags, ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at, importance=payload.importance, user_confidence=payload.user_confidence, system_confidence=payload.system_confidence)
         return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
                               pattern=list(stored.pattern), metadata=stored.metadata or {},
                               tags=list(stored.tags), expires_at=stored.expires_at,
@@ -312,6 +313,31 @@ def create_app(
                               tags=list(updated.tags), expires_at=updated.expires_at,
                               created_at=updated.created_at, last_accessed_at=updated.last_accessed_at,
                               access_count=updated.access_count, importance=updated.importance)
+
+
+    @app.get("/memories/{memory_id}/confidence", response_model=MemoryConfidenceResponse,
+             tags=["confidence"], dependencies=memory_auth)
+    def get_memory_confidence(memory_id: int,
+                              memory: MemorySystem = Depends(get_memory_system)) -> MemoryConfidenceResponse:
+        return MemoryConfidenceResponse(**memory.get_confidence(memory_id).__dict__)
+
+    @app.post("/memories/{memory_id}/evidence", response_model=MemoryConfidenceResponse,
+              tags=["confidence"], dependencies=memory_auth)
+    def add_memory_evidence(memory_id: int, payload: AddEvidenceRequest,
+                            memory: MemorySystem = Depends(get_memory_system)) -> MemoryConfidenceResponse:
+        result = memory.add_evidence(
+            memory_id, kind=payload.kind, source_memory_id=payload.source_memory_id,
+            source_type=payload.source_type, provenance=payload.provenance,
+            strength=payload.strength,
+        )
+        return MemoryConfidenceResponse(**result.__dict__)
+
+    @app.put("/memories/{memory_id}/confidence", response_model=MemoryConfidenceResponse,
+             tags=["confidence"], dependencies=memory_auth)
+    def set_memory_confidence(memory_id: int, payload: SetConfidenceRequest,
+                              memory: MemorySystem = Depends(get_memory_system)) -> MemoryConfidenceResponse:
+        result = memory.set_user_confidence(memory_id, payload.user_confidence)
+        return MemoryConfidenceResponse(**result.__dict__)
 
     @app.post("/memories/retrieve", response_model=RetrieveMemoryResponse, tags=["memories"], dependencies=memory_auth)
     def retrieve_memory(payload: RetrieveMemoryRequest,
