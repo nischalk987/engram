@@ -615,33 +615,20 @@ class MemoryApiTests(unittest.TestCase):
                 create_app(database_path=self.database, vector_size=32, api_key=self.api_key)
 
 
-
-
-def test_temporal_supersede_and_as_of_resolve_endpoints(self):
+    def test_temporal_supersede_and_as_of_resolve_endpoints(self):
         original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
         revised = self.client.post(
             f"/memories/{original['memory_id']}/supersede",
-            json={
-                "text": "The policy is approved",
-                "valid_from": 200.0,
-                "recorded_at": 250.0,
-                "reason": "signed approval",
-            },
+            json={"text": "The policy is approved", "valid_from": 200.0,
+                  "recorded_at": 250.0, "reason": "signed approval"},
         )
         self.assertEqual(revised.status_code, 201, revised.text)
-        self.assertNotEqual(revised.json()["memory_id"], original["memory_id"])
-
-        before = self.client.post(
-            f"/memories/{original['memory_id']}/resolve", json={"as_of": 199.999}
-        )
-        at_boundary = self.client.post(
-            f"/memories/{original['memory_id']}/resolve", json={"as_of": 200.0}
-        )
+        before = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 199.999})
+        boundary = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 200.0})
         self.assertEqual(before.status_code, 200, before.text)
-        self.assertEqual(at_boundary.status_code, 200, at_boundary.text)
+        self.assertEqual(boundary.status_code, 200, boundary.text)
         self.assertEqual(before.json()["selected"]["memory_id"], original["memory_id"])
-        self.assertEqual(at_boundary.json()["selected"]["memory_id"], revised.json()["memory_id"])
-
+        self.assertEqual(boundary.json()["selected"]["memory_id"], revised.json()["memory_id"])
         history = self.client.get(f"/memories/{revised.json()['memory_id']}/versions")
         self.assertEqual(history.status_code, 200, history.text)
         self.assertEqual([item["memory_id"] for item in history.json()["items"]],
@@ -649,89 +636,17 @@ def test_temporal_supersede_and_as_of_resolve_endpoints(self):
 
     def test_temporal_supersede_endpoint_validates_bounds_and_reason(self):
         original = self.client.post("/memories", json={"text": "temporal validation"}).json()
-        invalid = self.client.post(
-            f"/memories/{original['memory_id']}/supersede",
-            json={"text": "bad", "valid_from": 100.0, "reason": "same-time"},
-        )
+        invalid = self.client.post(f"/memories/{original['memory_id']}/supersede",
+                                   json={"text": "bad", "valid_from": 100.0})
         self.assertEqual(invalid.status_code, 400)
-        blank_reason = self.client.post(
-            f"/memories/{original['memory_id']}/supersede",
-            json={"text": "bad", "valid_from": 101.0, "reason": "  "},
-        )
-        self.assertEqual(blank_reason.status_code, 422)
+        blank = self.client.post(f"/memories/{original['memory_id']}/supersede",
+                                 json={"text": "bad", "valid_from": 101.0, "reason": "  "})
+        self.assertEqual(blank.status_code, 422)
 
     def test_temporal_routes_require_authentication(self):
         unauthenticated = TestClient(create_app(
             database_path=self.database, vector_size=32, api_key=self.api_key
         ))
-        with unauthenticated:
-            self.assertEqual(
-                unauthenticated.post("/memories/1/resolve", json={}).status_code, 401
-            )
-
-def test_temporal_supersede_and_as_of_resolve_endpoints(self):
-        original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
-        revised = self.client.post(
-            f"/memories/{original['memory_id']}/supersede",
-            json={"text": "The policy is approved", "valid_from": 200.0,
-                  "recorded_at": 250.0, "reason": "signed approval"},
-        )
-        self.assertEqual(revised.status_code, 201, revised.text)
-        before = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 199.999})
-        boundary = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 200.0})
-        self.assertEqual(before.status_code, 200, before.text)
-        self.assertEqual(boundary.status_code, 200, boundary.text)
-        self.assertEqual(before.json()["selected"]["memory_id"], original["memory_id"])
-        self.assertEqual(boundary.json()["selected"]["memory_id"], revised.json()["memory_id"])
-        history = self.client.get(f"/memories/{revised.json()['memory_id']}/versions")
-        self.assertEqual(history.status_code, 200, history.text)
-        self.assertEqual([item["memory_id"] for item in history.json()["items"]],
-                         [original["memory_id"], revised.json()["memory_id"]])
-
-    def test_temporal_supersede_endpoint_validates_bounds_and_reason(self):
-        original = self.client.post("/memories", json={"text": "temporal validation"}).json()
-        invalid = self.client.post(f"/memories/{original['memory_id']}/supersede",
-                                   json={"text": "bad", "valid_from": 100.0})
-        self.assertEqual(invalid.status_code, 400)
-        blank = self.client.post(f"/memories/{original['memory_id']}/supersede",
-                                 json={"text": "bad", "valid_from": 101.0, "reason": "  "})
-        self.assertEqual(blank.status_code, 422)
-
-    def test_temporal_routes_require_authentication(self):
-        unauthenticated = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key))
-        with unauthenticated:
-            self.assertEqual(unauthenticated.post("/memories/1/resolve", json={}).status_code, 401)
-
-def test_temporal_supersede_and_as_of_resolve_endpoints(self):
-        original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
-        revised = self.client.post(
-            f"/memories/{original['memory_id']}/supersede",
-            json={"text": "The policy is approved", "valid_from": 200.0,
-                  "recorded_at": 250.0, "reason": "signed approval"},
-        )
-        self.assertEqual(revised.status_code, 201, revised.text)
-        before = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 199.999})
-        boundary = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 200.0})
-        self.assertEqual(before.status_code, 200, before.text)
-        self.assertEqual(boundary.status_code, 200, boundary.text)
-        self.assertEqual(before.json()["selected"]["memory_id"], original["memory_id"])
-        self.assertEqual(boundary.json()["selected"]["memory_id"], revised.json()["memory_id"])
-        history = self.client.get(f"/memories/{revised.json()['memory_id']}/versions")
-        self.assertEqual(history.status_code, 200, history.text)
-        self.assertEqual([item["memory_id"] for item in history.json()["items"]],
-                         [original["memory_id"], revised.json()["memory_id"]])
-
-    def test_temporal_supersede_endpoint_validates_bounds_and_reason(self):
-        original = self.client.post("/memories", json={"text": "temporal validation"}).json()
-        invalid = self.client.post(f"/memories/{original['memory_id']}/supersede",
-                                   json={"text": "bad", "valid_from": 100.0})
-        self.assertEqual(invalid.status_code, 400)
-        blank = self.client.post(f"/memories/{original['memory_id']}/supersede",
-                                 json={"text": "bad", "valid_from": 101.0, "reason": "  "})
-        self.assertEqual(blank.status_code, 422)
-
-    def test_temporal_routes_require_authentication(self):
-        unauthenticated = TestClient(create_app(database_path=self.database, vector_size=32, api_key=self.api_key))
         with unauthenticated:
             self.assertEqual(unauthenticated.post("/memories/1/resolve", json={}).status_code, 401)
 
