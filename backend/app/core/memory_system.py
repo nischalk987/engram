@@ -437,7 +437,9 @@ class MemorySystem:
         now = self._clock()
         replacement = ForgettingEngine(self.vector_size)
         for mid in sorted(self._patterns):
-            if not self._is_expired(mid, now) and self._is_lifecycle_active(mid):
+            if (not self._is_expired(mid, now)
+                    and self._is_lifecycle_active(mid)
+                    and self._is_current_temporal_version(mid, now)):
                 pattern = self._patterns[mid]
                 replacement._association.learn(pattern)
                 replacement._memories[mid] = pattern
