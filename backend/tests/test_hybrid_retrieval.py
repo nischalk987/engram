@@ -135,5 +135,50 @@ class HybridRetrievalTests(unittest.TestCase):
         self.assertEqual([item.memory.memory_id for item in results], [active.memory_id])
 
 
+    def test_extended_filters_are_applied_before_candidate_scoring(self):
+        from app.core import LifecycleState
+        first = self.system.store("closest", tags=["work"], metadata={"type": "note", "scope": "yes"})
+        archived = self.system.store("also close", tags=["work"], metadata={"type": "note", "scope": "yes"})
+        self.system.transition_lifecycle(archived.memory_id, LifecycleState.ARCHIVED, reason="test")
+        other_type = self.system.store("opposite", metadata={"type": "event", "scope": "yes"})
+        results = self.system.hybrid_retrieve_text(
+            "query", lifecycle_states=("active",), memory_type="note",
+            metadata_filters={"scope": "yes"}, created_after=0, created_before=200,
+            now=100, explain=True,
+        )
+        self.assertEqual([item.memory.memory_id for item in results], [first.memory_id])
+        self.assertEqual(results[0].explanation["filters"]["memory_type"], "note")
+        self.assertNotIn(archived.memory.memory_id if hasattr(archived, "memory") else archived.memory_id,
+                         [item.memory.memory_id for item in results])
+        self.assertNotIn(other_type.memory_id, [item.memory.memory_id for item in results])
+
+    def test_weighted_usage_signals_are_reported_and_deterministic(self):
+        first = self.system.store("closest", importance=0.9)
+        second = self.system.store("also close", importance=0.1)
+        self.system._last_accessed_at[first.memory_id] = 99.0
+        self.system._access_count[first.memory_id] = 4
+        self.system._last_accessed_at[second.memory_id] = 90.0
+        self.system._access_count[second.memory_id] = 1
+        kwargs = dict(semantic_weight=0.2, associative_weight=0.2,
+                      importance_weight=0.2, recency_weight=0.2,
+                      frequency_weight=0.2, now=100.0, explain=True)
+        one = self.system.hybrid_retrieve_text("query", **kwargs)
+        two = self.system.hybrid_retrieve_text("query", **kwargs)
+        self.assertEqual([(x.memory.memory_id, x.explanation) for x in one],
+                         [(x.memory.memory_id, x.explanation) for x in two])
+        self.assertIn("recency", one[0].explanation["score_contributions"])
+        self.assertAlmostEqual(one[0].combined_score,
+                               one[0].explanation["score_contributions"]["total"])
+
+    def test_extended_weights_reject_invalid_ranges_and_total(self):
+        self.system.store("closest")
+        with self.assertRaises(MemorySystemError):
+            self.system.hybrid_retrieve_text("query", semantic_weight=0.5, associative_weight=0.5,
+                                             importance_weight=0.1)
+        with self.assertRaises(MemorySystemError):
+            self.system.hybrid_retrieve_text("query", semantic_weight=1.1, associative_weight=0,
+                                             importance_weight=0, recency_weight=0, frequency_weight=0)
+
+
 if __name__ == "__main__":
     unittest.main()
