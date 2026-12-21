@@ -60,12 +60,6 @@ def create_app(
     if isinstance(max_request_bytes, bool) or not isinstance(max_request_bytes, int) or max_request_bytes <= 0:
         raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer")
     try:
-            max_request_bytes = int(os.getenv("ENGRAM_MAX_REQUEST_BYTES", str(1024 * 1024)))
-        except ValueError as exc:
-            raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer") from exc
-    if isinstance(max_request_bytes, bool) or not isinstance(max_request_bytes, int) or max_request_bytes <= 0:
-        raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer")
-    try:
         if embedding_provider is None:
             provider_name = os.getenv("ENGRAM_EMBEDDING_PROVIDER", "hash")
             if provider_name.strip().lower() in {"hash", "deterministic"}:
