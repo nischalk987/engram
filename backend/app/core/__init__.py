@@ -12,7 +12,7 @@ from .evaluation import EvaluationEngine, EvaluationError, EvaluationResult
 from .forgetting import ForgettingEngine, ForgettingError
 from .lifecycle import (LifecycleError, LifecycleEvent, LifecycleManager, LifecycleRecord, LifecycleState, RetentionPolicy)
 from .memory_system import (HybridRetrievalResult, MemoryRelationship, MemoryRetrievalResult,
-                            MemorySystem, MemorySystemError, StoredMemory)
+                            MemorySystem, MemorySystemError, StoredMemory, TemporalResolution)
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
 from .transfer import (ImportResult, MemoryTransferError, export_memory_data,
                        export_memory_json, import_memory_data)
@@ -29,7 +29,7 @@ __all__ = [
     "ForgettingEngine", "ForgettingError",
     "LifecycleError", "LifecycleEvent", "LifecycleManager", "LifecycleRecord", "LifecycleState", "RetentionPolicy",
     "HybridRetrievalResult", "MemoryRelationship", "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
-    "RetrievalEngine", "RetrievalError", "RetrievalResult", "StoredMemory",
+    "RetrievalEngine", "RetrievalError", "RetrievalResult", "StoredMemory", "TemporalResolution",
     "ImportResult", "MemoryTransferError", "export_memory_data", "export_memory_json", "import_memory_data",
     "encode_text", "normalize_text",
 ]
