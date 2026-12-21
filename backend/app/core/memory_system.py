@@ -865,50 +865,92 @@ class MemorySystem:
         policy = ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy()
         return self.get_confidence(memory_id, policy=policy)
 
+    @staticmethod
+    def _validity_interval(metadata: Mapping[str, Any]) -> tuple[float | None, float | None]:
+        """Parse optional validity bounds; unknown or malformed bounds stay conservative."""
+        from datetime import datetime, timezone
+
+        def parse(value):
+            if value is None:
+                return None
+            if isinstance(value, bool):
+                return None
+            if isinstance(value, (int, float)):
+                return float(value)
+            if isinstance(value, str):
+                try:
+                    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=timezone.utc)
+                    return parsed.timestamp()
+                except ValueError:
+                    return None
+            return None
+
+        return parse(metadata.get("valid_from")), parse(metadata.get("valid_until"))
+
+    def _validity_intervals_disjoint(self, left_id: int, right_id: int) -> bool:
+        left_start, left_end = self._validity_interval(self._metadata[left_id])
+        right_start, right_end = self._validity_interval(self._metadata[right_id])
+        return ((left_end is not None and right_start is not None and left_end < right_start)
+                or (right_end is not None and left_start is not None and right_end < left_start))
+
     def detect_contradictions(self, memory_id: int) -> tuple[dict[str, Any], ...]:
-        """Compare a memory with active memories using an injected semantic comparator."""
+        """Compare one memory with active memories using an injected comparator.
+
+        Candidate records are stored once, on the lower-ID source memory. The
+        comparator is responsible for semantic evidence; hash embeddings are not
+        treated as proof of contradiction.
+        """
         if self._contradiction_comparator is None:
             return ()
         self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         current = self._snapshot(memory_id, self._patterns[memory_id])
-        records = list(self._metadata[memory_id].get("_engram_contradictions", []))
-        known = {(min(item["memory_a_id"], item["memory_b_id"]), max(item["memory_a_id"], item["memory_b_id"])) for item in records}
+        known = {
+            item["conflict_id"]
+            for metadata in self._metadata.values()
+            for item in metadata.get("_engram_contradictions", [])
+        }
         created = []
+        owner_changes: dict[int, list[dict[str, Any]]] = {}
         for other_id in sorted(self._patterns):
             if other_id == memory_id or self._is_expired(other_id) or not self._is_lifecycle_active(other_id):
                 continue
             pair = (min(memory_id, other_id), max(memory_id, other_id))
-            if pair in known:
+            conflict_id = f"{pair[0]}:{pair[1]}"
+            if conflict_id in known or self._validity_intervals_disjoint(*pair):
                 continue
             other = self._snapshot(other_id, self._patterns[other_id])
+            left, right = (current, other) if current.memory_id == pair[0] else (other, current)
             try:
-                assessment = normalize_assessment(self._contradiction_comparator(current, other))
+                assessment = normalize_assessment(self._contradiction_comparator(left, right))
             except (TypeError, ValueError) as exc:
                 raise MemorySystemError(str(exc)) from exc
             if assessment is None or assessment.score < self._contradiction_threshold:
                 continue
             record = {
-                "conflict_id": f"{pair[0]}:{pair[1]}",
-                "memory_a_id": pair[0], "memory_b_id": pair[1],
+                "conflict_id": conflict_id, "memory_a_id": pair[0], "memory_b_id": pair[1],
                 "score": assessment.score, "evidence": assessment.evidence,
                 "details": dict(assessment.details or {}),
                 "detected_at": self._clock(), "status": "unresolved",
             }
-            records.append(record)
+            owner_changes.setdefault(pair[0], list(self._metadata[pair[0]].get("_engram_contradictions", []))).append(record)
             created.append(record)
-            known.add(pair)
+            known.add(conflict_id)
         if created:
-            previous = self._metadata[memory_id].get("_engram_contradictions")
-            self._metadata[memory_id]["_engram_contradictions"] = records
+            previous = {owner: self._metadata[owner].get("_engram_contradictions") for owner in owner_changes}
+            for owner, records in owner_changes.items():
+                self._metadata[owner]["_engram_contradictions"] = records
             try:
                 self._persist()
             except MemorySystemError:
-                if previous is None:
-                    self._metadata[memory_id].pop("_engram_contradictions", None)
-                else:
-                    self._metadata[memory_id]["_engram_contradictions"] = previous
+                for owner, records in previous.items():
+                    if records is None:
+                        self._metadata[owner].pop("_engram_contradictions", None)
+                    else:
+                        self._metadata[owner]["_engram_contradictions"] = records
                 raise
         return tuple(dict(item) for item in created)
 
@@ -933,6 +975,8 @@ class MemorySystem:
                 if item.get("conflict_id") != conflict_id:
                     continue
                 previous = [dict(record) for record in records]
+                previous_relationships = dict(self._relationships)
+                previous_next_relationship_id = self._next_relationship_id
                 updated = dict(item)
                 updated["status"] = status
                 updated["updated_at"] = self._clock()
@@ -943,6 +987,12 @@ class MemorySystem:
                     self._persist()
                 except Exception as exc:
                     self._metadata[owner_id]["_engram_contradictions"] = previous
+                    self._relationships = previous_relationships
+                    self._next_relationship_id = previous_next_relationship_id
+                    try:
+                        self._persist()
+                    except MemorySystemError:
+                        pass
                     if isinstance(exc, MemorySystemError):
                         raise
                     raise MemorySystemError(str(exc)) from exc
