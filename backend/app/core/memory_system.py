@@ -1200,22 +1200,27 @@ class MemorySystem:
             raise MemorySystemError("memory_id must be an integer")
         if memory_id not in self._patterns:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
-        old = (dict(self._patterns), dict(self._texts), dict(self._metadata),
-               dict(self._tags), dict(self._expires_at), dict(self._created_at),
-               dict(self._last_accessed_at), dict(self._access_count), dict(self._relationships))
+        old = (dict(self._patterns), dict(self._texts), dict(self._metadata), dict(self._tags),
+               dict(self._expires_at), dict(self._created_at), dict(self._last_accessed_at),
+               dict(self._access_count), dict(self._relationships))
         old_relationship_next = self._next_relationship_id
         for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
                         self._created_at, self._last_accessed_at, self._access_count):
             mapping.pop(memory_id)
-        self._relationships = {rid: edge for rid, edge in self._relationships.items()
-                               if memory_id not in (edge.source_memory_id, edge.target_memory_id)}
+        self._relationships = {
+            rid: edge for rid, edge in self._relationships.items()
+            if memory_id not in (edge.source_memory_id, edge.target_memory_id)
+        }
+        # Conflict metadata lives on the lower-ID owner, so it must be cleaned
+        # even when the forgotten memory is the other endpoint.
+        self._remove_contradictions_for_memory(memory_id)
         try:
             self._refresh_active_memories()
             self._persist()
         except MemorySystemError:
-            (self._patterns, self._texts, self._metadata,
-             self._tags, self._expires_at, self._created_at,
-             self._last_accessed_at, self._access_count, self._relationships) = old
+            (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
+             self._created_at, self._last_accessed_at, self._access_count,
+             self._relationships) = old
             self._next_relationship_id = old_relationship_next
             self._refresh_active_memories()
             raise
