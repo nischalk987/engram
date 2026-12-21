@@ -579,6 +579,7 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual([item["memory_id"] for item in response.json()["items"]], [saved["memory_id"]])
         self.assertEqual(response.json()["items"][0]["explanation"]["ranking_method"],
                          "context_weighted_hybrid_v2")
+        self.assertAlmostEqual(response.json()["importance_weight"], 0.2)
 
     def test_hybrid_retrieval_rejects_invalid_weight_sum_and_lifecycle_state(self):
         base = {"text": "query", "semantic_weight": 0.5, "associative_weight": 0.5,
