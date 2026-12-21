@@ -168,8 +168,6 @@ class MemorySystemTests(unittest.TestCase):
             self.assertEqual(restored.list_relationships(), ())
             restored.close()
 
-
-
 class TemporalMemoryVersionTests(unittest.TestCase):
     def test_supersede_preserves_previous_version_and_provenance(self):
         now = [100.0]
