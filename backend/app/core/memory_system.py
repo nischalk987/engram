@@ -106,6 +106,16 @@ class StoredMemory:
 
 
 @dataclass(frozen=True)
+class TemporalResolution:
+    """Deterministic as-of-time resolution of one logical fact."""
+
+    status: str
+    selected: StoredMemory | None
+    candidates: tuple[StoredMemory, ...]
+    as_of: float
+
+
+@dataclass(frozen=True)
 class MemoryRelationship:
     """Immutable directed edge between two stored memories."""
     relationship_id: int
@@ -847,6 +857,169 @@ class MemorySystem:
             self._refresh_active_memories()
             raise
         return self._snapshot(memory_id, pattern)
+
+    @staticmethod
+    def _temporal_timestamp(value: Any, field: str, *, allow_none: bool = True) -> float | None:
+        """Parse Unix seconds or ISO-8601; naive ISO values are UTC."""
+        from datetime import datetime, timezone
+
+        if value is None and allow_none:
+            return None
+        if isinstance(value, bool):
+            raise MemorySystemError(f"{field} must be a UTC timestamp")
+        if isinstance(value, (int, float)):
+            result = float(value)
+        elif isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                result = parsed.timestamp()
+            except (ValueError, OverflowError, OSError) as exc:
+                raise MemorySystemError(f"{field} must be a valid ISO-8601 timestamp") from exc
+        else:
+            raise MemorySystemError(f"{field} must be a UTC timestamp")
+        if not math.isfinite(result):
+            raise MemorySystemError(f"{field} must be a finite timestamp")
+        return result
+
+    def _temporal_payload(self, memory_id: int) -> dict[str, Any]:
+        payload = self._metadata[memory_id].get("_engram_temporal", {})
+        if not isinstance(payload, Mapping):
+            raise MemorySystemError(f"invalid temporal metadata for memory {memory_id}")
+        return dict(payload)
+
+    def _temporal_interval(self, memory_id: int) -> tuple[float, float | None]:
+        payload = self._temporal_payload(memory_id)
+        start = payload.get("valid_from")
+        end = payload.get("valid_until")
+        if start is None:
+            start = self._created_at[memory_id]
+        return float(start), None if end is None else float(end)
+
+    def _temporal_related_ids(self, memory_id: int) -> tuple[int, ...]:
+        """Find all versions using the existing directed relationship graph."""
+        if memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        adjacency: dict[int, set[int]] = {}
+        for edge in self._relationships.values():
+            if edge.relationship_type == "supersedes":
+                adjacency.setdefault(edge.source_memory_id, set()).add(edge.target_memory_id)
+                adjacency.setdefault(edge.target_memory_id, set()).add(edge.source_memory_id)
+        found: set[int] = set()
+        queue = [memory_id]
+        while queue:
+            current = queue.pop(0)
+            if current in found:
+                continue
+            found.add(current)
+            queue.extend(sorted(adjacency.get(current, ()) - found))
+        return tuple(sorted(found))
+
+    def resolve_temporal_fact(self, memory_id: int, *, as_of: Any = None) -> TemporalResolution:
+        """Resolve a version chain at a UTC instant; overlaps are reported as ambiguous."""
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        instant = self._temporal_timestamp(self._clock() if as_of is None else as_of, "as_of", allow_none=False)
+        candidates = []
+        for mid in self._temporal_related_ids(memory_id):
+            state = self._lifecycle_record(mid).state
+            start, end = self._temporal_interval(mid)
+            is_valid = start <= instant and (end is None or instant < end)
+            if state == LifecycleState.ACTIVE and is_valid and not self._is_expired(mid, instant):
+                candidates.append(self._snapshot(mid, self._patterns[mid]))
+        candidates.sort(key=lambda item: item.memory_id)
+        if len(candidates) == 1:
+            return TemporalResolution("resolved", candidates[0], tuple(candidates), instant)
+        if candidates:
+            return TemporalResolution("ambiguous", None, tuple(candidates), instant)
+        return TemporalResolution("not_found", None, (), instant)
+
+    def get_temporal_history(self, memory_id: int) -> tuple[StoredMemory, ...]:
+        """Return all retained versions connected through supersedes relationships."""
+        return tuple(self._snapshot(mid, self._patterns[mid])
+                     for mid in self._temporal_related_ids(memory_id))
+
+    def supersede(
+        self,
+        memory_id: int,
+        text: str,
+        *,
+        valid_from: Any = None,
+        valid_until: Any = None,
+        recorded_at: Any = None,
+        reason: str = "fact superseded",
+        metadata: Mapping[str, Any] | None = None,
+        tags: Sequence[str] | None = None,
+        importance: int | float | None = None,
+    ) -> StoredMemory:
+        """Create a new fact version and close the predecessor's validity interval atomically."""
+        self._refresh_active_memories()
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        if self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
+            raise MemorySystemError(f"inactive memory_id: {memory_id}")
+        if not isinstance(reason, str) or not reason.strip():
+            raise MemorySystemError("reason must be a non-empty string")
+        now = self._temporal_timestamp(self._clock() if recorded_at is None else recorded_at, "recorded_at", allow_none=False)
+        old_start, old_end = self._temporal_interval(memory_id)
+        start = self._temporal_timestamp(now if valid_from is None else valid_from, "valid_from", allow_none=False)
+        end = self._temporal_timestamp(valid_until, "valid_until")
+        if end is not None and start >= end:
+            raise MemorySystemError("valid_until must be later than valid_from")
+        if start <= old_start:
+            raise MemorySystemError("new version must start after its predecessor")
+        if old_end is not None:
+            raise MemorySystemError("predecessor already has a valid_until boundary")
+        normalized = normalize_text(text)
+        pattern = self._encode_text(normalized)
+        new_metadata = dict(self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata))
+        new_metadata.pop("_engram_temporal", None)
+        new_metadata["_engram_temporal"] = {
+            "recorded_at": now, "valid_from": start, "valid_until": end,
+            "reason": reason.strip(),
+            "provenance": {"source_memory_id": memory_id, "recorded_at": now},
+        }
+        new_tags = self._tags[memory_id] if tags is None else _normalize_tags(tags)
+        new_importance = self._importance[memory_id] if importance is None else _normalize_importance(importance)
+        new_id = self._next_memory_id
+        # Snapshot every mutable structure before changing predecessor or adding graph edges.
+        old_state = (
+            dict(self._patterns), dict(self._texts),
+            {mid: json.loads(json.dumps(md)) for mid, md in self._metadata.items()},
+            dict(self._tags), dict(self._expires_at), dict(self._created_at),
+            dict(self._last_accessed_at), dict(self._access_count), dict(self._importance),
+            dict(self._relationships), self._next_memory_id, self._next_relationship_id,
+        )
+        previous_payload = self._temporal_payload(memory_id)
+        previous_payload.update({
+            "valid_from": old_start, "valid_until": start,
+            "recorded_at": previous_payload.get("recorded_at", self._created_at[memory_id]),
+            "provenance": previous_payload.get("provenance", {"source_memory_id": memory_id, "recorded_at": self._created_at[memory_id]}),
+        })
+        self._metadata[memory_id]["_engram_temporal"] = previous_payload
+        self._patterns[new_id] = pattern
+        self._texts[new_id] = normalized
+        self._metadata[new_id] = new_metadata
+        self._tags[new_id] = new_tags
+        self._expires_at[new_id] = self._expires_at[memory_id]
+        self._created_at[new_id] = self._clock()
+        self._last_accessed_at[new_id] = None
+        self._access_count[new_id] = 0
+        self._importance[new_id] = new_importance
+        self._next_memory_id += 1
+        try:
+            self.create_relationship(memory_id, new_id, "supersedes")
+            self._persist()
+        except Exception as exc:
+            (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
+             self._created_at, self._last_accessed_at, self._access_count, self._importance,
+             self._relationships, self._next_memory_id, self._next_relationship_id) = old_state
+            self._refresh_active_memories()
+            if isinstance(exc, MemorySystemError):
+                raise
+            raise MemorySystemError("could not persist temporal version") from exc
+        return self._snapshot(new_id, pattern)
 
     def get_confidence(self, memory_id: int, *, policy: ConfidencePolicy | None = None) -> MemoryConfidence:
         """Inspect user/system confidence and evidence without changing memory identity."""
