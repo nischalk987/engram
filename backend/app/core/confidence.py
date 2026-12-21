@@ -88,11 +88,13 @@ def evaluate_confidence(memory_id: int, payload: Mapping[str, Any] | None,
     if user is not None:
         user = _score(user, "user_confidence")
     system = _score(data.get("system_confidence", 0.5), "system_confidence")
-    evidence = tuple(data.get("evidence", ()))
+    raw_evidence = data.get("evidence", ())
+    if isinstance(raw_evidence, (str, bytes)) or not isinstance(raw_evidence, (list, tuple)):
+        raise ConfidenceError("evidence must be a list")
+    evidence = tuple(normalize_evidence(item, now=float(item.get("timestamp", 1.0))) for item in raw_evidence)
     support_sources: dict[str, float] = {}
     conflict_sources: dict[str, float] = {}
-    for index, item in enumerate(evidence):
-        normalized = normalize_evidence(item, now=float(item.get("timestamp", 1.0)))
+    for index, normalized in enumerate(evidence):
         source_key = (str(normalized["source_memory_id"])
                       if normalized["source_memory_id"] is not None
                       else f"{normalized['source_type']}:{normalized['provenance']}:{index}")
