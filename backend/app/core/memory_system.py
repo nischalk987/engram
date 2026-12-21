@@ -830,7 +830,11 @@ class MemorySystem:
         source_lifecycle: str = "retain",
         idempotency_key: str | None = None,
     ) -> tuple[StoredMemory, bool]:
-        """Create a provenance-linked memory atomically from explicit active sources."""
+        """Create a provenance-linked memory from explicit active sources.
+
+        One full-state SQLite save commits the result, provenance edges, and optional
+        source archival together. Sources are retained unless archival is explicit.
+        """
         if isinstance(source_memory_ids, (str, bytes)) or not isinstance(source_memory_ids, Sequence):
             raise MemorySystemError("source_memory_ids must be a sequence of at least two IDs")
         ids = []
@@ -850,6 +854,7 @@ class MemorySystem:
             or len(idempotency_key) > 200
         ):
             raise MemorySystemError("idempotency_key must be a non-empty string up to 200 characters")
+
         normalized_metadata = _normalize_metadata(metadata)
         normalized_text = normalize_text(text)
         normalized_tags = _normalize_tags(tags) if tags is not None else None
@@ -860,7 +865,7 @@ class MemorySystem:
              "importance": importance_value, "source_lifecycle": source_lifecycle},
             sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
         )
-        previous = (
+        old_state = (
             dict(self._patterns), dict(self._texts),
             {mid: json.loads(json.dumps(value)) for mid, value in self._metadata.items()},
             dict(self._tags), dict(self._expires_at), dict(self._created_at),
@@ -876,6 +881,7 @@ class MemorySystem:
                         if prior.get("request_fingerprint") != fingerprint:
                             raise MemorySystemError("idempotency_key was already used for a different consolidation")
                         return self._snapshot(existing_id, self._patterns[existing_id]), True
+
             missing = [mid for mid in ids if mid not in self._patterns]
             if missing:
                 raise MemorySystemError(f"unknown source memory IDs: {missing}")
@@ -885,6 +891,7 @@ class MemorySystem:
                         or not self._is_current_temporal_version(mid, now)]
             if inactive:
                 raise MemorySystemError(f"inactive source memory IDs: {inactive}")
+
             conflicts = []
             for index, left in enumerate(ids):
                 for right in ids[index + 1:]:
@@ -909,6 +916,7 @@ class MemorySystem:
                         })
             if conflicts:
                 raise MemorySystemError("consolidation conflict: " + json.dumps(conflicts, ensure_ascii=False))
+
             merged_metadata = dict(normalized_metadata)
             merged_metadata["_engram_consolidation"] = {
                 "source_memory_ids": ids, "created_at": now,
@@ -922,35 +930,68 @@ class MemorySystem:
                     for mid in ids
                 ],
             }
-            merged_tags = normalized_tags
-            if merged_tags is None:
-                merged_tags = _normalize_tags([tag for mid in ids for tag in self._tags[mid]])
-            result = self.store(
-                normalized_text, metadata=merged_metadata, tags=merged_tags,
-                importance=importance_value if importance_value is not None
-                else max(self._importance[mid] for mid in ids),
+
+            # Build the new memory in memory without persisting intermediate states.
+            pattern = self._encode_text(normalized_text)
+            result_id = self._next_memory_id
+            created_at = self._clock()
+            self._patterns[result_id] = pattern
+            self._texts[result_id] = normalized_text
+            self._metadata[result_id] = merged_metadata
+            self._tags[result_id] = normalized_tags if normalized_tags is not None else _normalize_tags(
+                [tag for mid in ids for tag in self._tags[mid]]
             )
+            self._expires_at[result_id] = None
+            self._created_at[result_id] = created_at
+            self._last_accessed_at[result_id] = None
+            self._access_count[result_id] = 0
+            self._importance[result_id] = (
+                importance_value if importance_value is not None
+                else max(self._importance[mid] for mid in ids)
+            )
+            self._next_memory_id += 1
+
             for source_id in ids:
-                self.create_relationship(result.memory_id, source_id, "supports")
+                relationship_id = self._next_relationship_id
+                self._relationships[relationship_id] = MemoryRelationship(
+                    relationship_id, result_id, source_id, "supports", created_at
+                )
+                self._next_relationship_id += 1
+
             if source_lifecycle == "archive":
                 for source_id in ids:
-                    self.transition_lifecycle(
-                        source_id, LifecycleState.ARCHIVED,
-                        reason=f"consolidated into memory {result.memory_id}",
+                    current = self._lifecycle_record(source_id)
+                    manager = LifecycleManager(clock=self._clock)
+                    manager.register(
+                        source_id, created_at=current.created_at,
+                        last_accessed_at=current.last_accessed_at,
+                        expires_at=current.expires_at, state=current.state,
+                        updated_at=current.updated_at, reason=current.reason,
+                        history=current.history,
                     )
-            return self._snapshot(result.memory_id, self._patterns[result.memory_id]), False
+                    updated = manager.transition(
+                        source_id, LifecycleState.ARCHIVED,
+                        reason=f"consolidated into memory {result_id}",
+                    )
+                    self._metadata[source_id]["_engram_lifecycle"] = {
+                        "state": updated.state.value, "updated_at": updated.updated_at,
+                        "reason": updated.reason,
+                        "history": [{"state": event.state.value, "changed_at": event.changed_at,
+                                     "reason": event.reason} for event in updated.history],
+                    }
+            self._refresh_active_memories()
+            self._persist()
+            return self._snapshot(result_id, pattern), False
         except Exception as exc:
             (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
              self._created_at, self._last_accessed_at, self._access_count, self._importance,
-             self._relationships, self._next_memory_id, self._next_relationship_id) = previous
+             self._relationships, self._next_memory_id, self._next_relationship_id) = old_state
             self._refresh_active_memories()
-            try:
-                self._persist()
-            except Exception:
-                pass
             if isinstance(exc, MemorySystemError):
                 raise
-            raise MemorySystemError(f"consolidation failed and was rolled back ({type(exc).__name__})") from exc
+            raise MemorySystemError(
+                f"consolidation failed and in-memory state was rolled back ({type(exc).__name__})"
+            ) from exc
 
     def discover_consolidation_candidates(self, similarity_provider, *, config=None, now=None):
         """Discover related active memories without changing stored state."""
