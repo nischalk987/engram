@@ -23,11 +23,10 @@ def _score(value: float, name: str) -> float:
 class ConfidencePolicy:
     """Deterministic evidence aggregation policy.
 
-    Each supporting or conflicting item contributes its bounded strength.
-    Independent source IDs are counted once per evidence polarity. The
+    Each independent source contributes its strongest item per polarity.
     Evidence strength is supporting source strength divided by total source
     strength. With no evidence it is 0.5 (unknown), not certainty.
-    System-score changes are capped by max_system_delta per evidence update.
+    The net score adjustment is capped per update by max_system_delta.
     """
     support_weight: float = 0.2
     conflict_weight: float = 0.35
@@ -91,13 +90,24 @@ def evaluate_confidence(memory_id: int, payload: Mapping[str, Any] | None,
     raw_evidence = data.get("evidence", ())
     if isinstance(raw_evidence, (str, bytes)) or not isinstance(raw_evidence, (list, tuple)):
         raise ConfidenceError("evidence must be a list")
-    evidence = tuple(normalize_evidence(item, now=float(item.get("timestamp", 1.0))) for item in raw_evidence)
+    try:
+        evidence = tuple(
+            normalize_evidence(item, now=float(item.get("timestamp", 1.0)))
+            for item in raw_evidence
+        )
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        if isinstance(exc, ConfidenceError):
+            raise
+        raise ConfidenceError("each evidence item must be a valid object") from exc
     support_sources: dict[str, float] = {}
     conflict_sources: dict[str, float] = {}
     for index, normalized in enumerate(evidence):
-        source_key = (str(normalized["source_memory_id"])
-                      if normalized["source_memory_id"] is not None
-                      else f"{normalized['source_type']}:{normalized['provenance']}:{index}")
+        if normalized["source_memory_id"] is not None:
+            source_key = f"memory:{normalized['source_memory_id']}"
+        elif normalized["provenance"]:
+            source_key = f"provenance:{normalized['source_type']}:{normalized['provenance']}"
+        else:
+            source_key = f"anonymous:{index}"
         bucket = support_sources if normalized["kind"] == "supports" else conflict_sources
         bucket[source_key] = max(bucket.get(source_key, 0.0), normalized["strength"])
     support = sum(support_sources.values())
