@@ -39,17 +39,21 @@ class HybridRetrievalTests(unittest.TestCase):
             self.assertLessEqual(item.associative_score, 1.0)
             self.assertAlmostEqual(
                 item.combined_score,
-                0.5 * item.semantic_score + 0.5 * item.associative_score,
+                0.4 * item.semantic_score
+                + 0.3 * item.associative_score
+                + 0.1 * item.memory.importance,
             )
 
     def test_weights_control_ranking_and_must_sum_to_one(self):
         self.system.store("closest")
         self.system.store("opposite")
         semantic = self.system.hybrid_retrieve_text(
-            "query", semantic_weight=1.0, associative_weight=0.0
+            "query", semantic_weight=1.0, associative_weight=0.0,
+            importance_weight=0.0, recency_weight=0.0, frequency_weight=0.0,
         )
         associative = self.system.hybrid_retrieve_text(
-            "query", semantic_weight=0.0, associative_weight=1.0
+            "query", semantic_weight=0.0, associative_weight=1.0,
+            importance_weight=0.0, recency_weight=0.0, frequency_weight=0.0,
         )
         self.assertEqual(semantic[0].semantic_score, 1.0)
         self.assertEqual(associative[0].associative_score, 1.0)
@@ -92,11 +96,12 @@ class HybridRetrievalTests(unittest.TestCase):
         result = self.system.hybrid_retrieve_text("query", explain=True)[0]
         explanation = result.explanation
         self.assertEqual(result.memory.memory_id, first.memory_id)
-        self.assertAlmostEqual(explanation["score_contributions"]["semantic"], 0.5 * result.semantic_score)
-        self.assertAlmostEqual(explanation["score_contributions"]["associative"], 0.5 * result.associative_score)
+        self.assertAlmostEqual(explanation["score_contributions"]["semantic"], 0.4 * result.semantic_score)
+        self.assertAlmostEqual(explanation["score_contributions"]["associative"], 0.3 * result.associative_score)
         self.assertAlmostEqual(explanation["score_contributions"]["total"], result.combined_score)
-        for signal in ("importance", "recency", "frequency"):
-            self.assertEqual(explanation["signals"][signal]["status"], "not_used")
+        self.assertEqual(explanation["signals"]["importance"]["status"], "used")
+        self.assertEqual(explanation["signals"]["recency"]["status"], "unavailable")
+        self.assertEqual(explanation["signals"]["frequency"]["status"], "unavailable")
         self.assertIn(explanation["signals"]["semantic_similarity"]["status"], {"used", "hash_not_semantic"})
         self.assertEqual(explanation["signals"]["associative_similarity"]["status"], "used")
 
@@ -142,10 +147,11 @@ class HybridRetrievalTests(unittest.TestCase):
         archived = self.system.store("also close", tags=["work"], metadata={"type": "note", "scope": "yes"})
         self.system.transition_lifecycle(archived.memory_id, LifecycleState.ARCHIVED, reason="test")
         other_type = self.system.store("opposite", metadata={"type": "event", "scope": "yes"})
+        now = self.system._clock()
         results = self.system.hybrid_retrieve_text(
             "query", lifecycle_states=("active",), memory_type="note",
-            metadata_filters={"scope": "yes"}, created_after=0, created_before=200,
-            now=100, explain=True,
+            metadata_filters={"scope": "yes"}, created_after=0, created_before=now,
+            now=now, explain=True,
         )
         self.assertEqual([item.memory.memory_id for item in results], [first.memory_id])
         self.assertEqual(results[0].explanation["filters"]["memory_type"], "note")

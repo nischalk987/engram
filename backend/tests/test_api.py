@@ -105,7 +105,7 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(item["memory_id"], saved["memory_id"])
         self.assertAlmostEqual(item["explanation"]["score_contributions"]["total"], item["combined_score"])
         self.assertEqual(item["explanation"]["filters"]["tag"], "work")
-        self.assertEqual(item["explanation"]["signals"]["importance"]["status"], "not_used")
+        self.assertEqual(item["explanation"]["signals"]["importance"]["status"], "used")
 
     def test_hybrid_retrieval_explanation_is_opt_in(self):
         self.client.post("/memories", json={"text": "optional explanation"})
@@ -355,6 +355,8 @@ class MemoryApiTests(unittest.TestCase):
                 response = client.post("/memories/retrieve/hybrid", json={
                     "text": "query", "top_k": 1,
                     "semantic_weight": 1.0, "associative_weight": 0.0,
+                    "importance_weight": 0.0, "recency_weight": 0.0,
+                    "frequency_weight": 0.0,
                 })
                 self.assertEqual(response.status_code, 200)
                 data = response.json()
@@ -364,6 +366,8 @@ class MemoryApiTests(unittest.TestCase):
                 self.assertEqual(data["semantic_weight"], 1.0)
                 invalid = client.post("/memories/retrieve/hybrid", json={
                     "text": "query", "semantic_weight": 0.8, "associative_weight": 0.8,
+                    "importance_weight": 0.0, "recency_weight": 0.0,
+                    "frequency_weight": 0.0,
                 })
                 self.assertEqual(invalid.status_code, 422)
 
