@@ -767,9 +767,14 @@ class MemorySystem:
                 signals["semantic_similarity"] = {
                     "value": semantic, "weight": weights["semantic"],
                     "contribution": contributions["semantic"], "provider": provider_name,
-                    "status": "hash_not_semantic" if not semantic_available else signals["semantic_similarity"]["status"],
+                    "status": "hash_not_semantic" if not semantic_available else signals["semantic"]["status"],
                 }
-                signals["associative_similarity"] = signals.pop("associative")
+                signals["associative_similarity"] = {
+                    "value": associative, "weight": weights["associative"],
+                    "contribution": contributions["associative"], "status": signals["associative"]["status"],
+                }
+                signals.pop("semantic", None)
+                signals.pop("associative", None)
                 signals["relationship_context"] = {"value": related, "status": "context_only" if related else "unavailable"}
                 explanation = {
                     "ranking_method": "context_weighted_hybrid_v2",
