@@ -656,7 +656,10 @@ class MemorySystem:
             raise MemorySystemError("memory_id must be an integer")
         if memory_id not in self._patterns or self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
             raise MemorySystemError(f"unknown or inactive memory_id: {memory_id}")
+        lifecycle_metadata = self._metadata[memory_id].get("_engram_lifecycle")
         new_metadata = self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata)
+        if metadata is not None and lifecycle_metadata is not None:
+            new_metadata["_engram_lifecycle"] = lifecycle_metadata
         new_tags = self._tags[memory_id] if tags is None else _normalize_tags(tags)
         new_expiry = self._expires_at[memory_id] if preserve_expiration else _normalize_expiration(expires_at)
         new_importance = self._importance[memory_id] if importance is None else _normalize_importance(importance)
@@ -694,7 +697,7 @@ class MemorySystem:
                              ("target_memory_id", target_memory_id)):
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise MemorySystemError(f"{field} must be a positive integer")
-            if value not in self._patterns or self._is_expired(value):
+            if value not in self._patterns or self._is_expired(value) or not self._is_lifecycle_active(value):
                 raise MemorySystemError(f"unknown memory_id: {value}")
         if source_memory_id == target_memory_id:
             raise MemorySystemError("a memory cannot be related to itself")
