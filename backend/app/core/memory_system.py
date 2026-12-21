@@ -912,7 +912,9 @@ class MemorySystem:
 
     def _temporal_interval(self, memory_id: int) -> tuple[float, float | None]:
         payload = self._temporal_payload(memory_id)
-        raw_start = payload.get("valid_from", self._created_at[memory_id])
+        raw_start = payload.get("valid_from")
+        if raw_start is None:
+            raw_start = self._created_at[memory_id]
         raw_end = payload.get("valid_until")
         start = self._temporal_timestamp(raw_start, "valid_from", allow_none=False)
         end = self._temporal_timestamp(raw_end, "valid_until")
