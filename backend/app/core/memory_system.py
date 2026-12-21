@@ -382,8 +382,7 @@ class MemorySystem:
                 rid: edge for rid, edge in self._relationships.items()
                 if memory_id not in (edge.source_memory_id, edge.target_memory_id)
             }
-            # Keep temporal provenance graph-consistent: forgetting a version
-            # removes incident supersedes edges through the same relationship cleanup.
+            # The same cleanup detaches soft-deleted versions from their fact family.
         try:
             self._refresh_active_memories()
             self._persist()
