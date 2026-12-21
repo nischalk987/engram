@@ -751,6 +751,12 @@ class MemorySystem:
             payload["evidence"] = list(payload["evidence"]) + [item]
             evaluated = evaluate_confidence(memory_id, payload, confidence_policy)
             payload["system_confidence"] = evaluated.system_confidence
+            payload["confidence_policy"] = {
+                "support_weight": confidence_policy.support_weight,
+                "conflict_weight": confidence_policy.conflict_weight,
+                "review_threshold": confidence_policy.review_threshold,
+                "max_system_delta": confidence_policy.max_system_delta,
+            }
         except ConfidenceError as exc:
             raise MemorySystemError(str(exc)) from exc
         self._metadata[memory_id]["_engram_confidence"] = payload
@@ -778,8 +784,10 @@ class MemorySystem:
         payload.setdefault("evidence", [])
         payload["user_confidence"] = value
         try:
-            evaluate_confidence(memory_id, payload)
-        except ConfidenceError as exc:
+            policy_data = payload.get("confidence_policy", {})
+            policy = ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy()
+            evaluate_confidence(memory_id, payload, policy)
+        except (ConfidenceError, TypeError) as exc:
             raise MemorySystemError(str(exc)) from exc
         previous = self._metadata[memory_id].get("_engram_confidence")
         self._metadata[memory_id]["_engram_confidence"] = payload
@@ -791,7 +799,9 @@ class MemorySystem:
             else:
                 self._metadata[memory_id]["_engram_confidence"] = previous
             raise
-        return self.get_confidence(memory_id)
+        policy_data = payload.get("confidence_policy", {})
+        policy = ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy()
+        return self.get_confidence(memory_id, policy=policy)
 
     def create_relationship(self, source_memory_id: int, target_memory_id: int,
                             relationship_type: str = "related_to") -> MemoryRelationship:
