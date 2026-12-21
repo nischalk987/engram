@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Callable, Mapping, Any
+from typing import Mapping, Any
 
 
 class ConfidenceError(ValueError):
@@ -31,9 +31,10 @@ class ConfidencePolicy:
     support_weight: float = 0.2
     conflict_weight: float = 0.35
     review_threshold: float = 0.35
+    max_system_delta: float = 0.5
 
     def __post_init__(self):
-        for name in ("support_weight", "conflict_weight", "review_threshold"):
+        for name in ("support_weight", "conflict_weight", "review_threshold", "max_system_delta"):
             _score(getattr(self, name), name)
 
 
@@ -99,10 +100,10 @@ def evaluate_confidence(memory_id: int, payload: Mapping[str, Any] | None,
     support = sum(support_sources.values())
     conflict = sum(conflict_sources.values())
     total = support + conflict
-    strength = 0.5 if total == 0 else (support / total)
-    estimated = max(0.0, min(1.0, system + policy.support_weight * support - policy.conflict_weight * conflict))
-    if total:
-        estimated = (estimated + strength) / 2.0
+    strength = 0.5 if total == 0 else support / total
+    adjustment = policy.support_weight * support - policy.conflict_weight * conflict
+    adjustment = max(-policy.max_system_delta, min(policy.max_system_delta, adjustment))
+    estimated = max(0.0, min(1.0, system + adjustment))
     needs_review = bool(conflict and (estimated < policy.review_threshold or conflict >= support))
     return MemoryConfidence(
         memory_id=memory_id, user_confidence=user, system_confidence=estimated,
