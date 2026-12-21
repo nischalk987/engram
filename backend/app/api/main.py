@@ -25,6 +25,7 @@ from .schemas import (
     MemoryRelationshipResponse, MemoryRelationshipListResponse, DeleteRelationshipResponse,
     MemoryTraversalResponse, HybridRetrieveMemoryRequest, HybridRetrieveMemoryResponse,
     AddEvidenceRequest, SetConfidenceRequest, MemoryConfidenceResponse,
+    DetectContradictionsResponse, ContradictionListResponse, UpdateContradictionStatusRequest,
 )
 
 
