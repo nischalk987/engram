@@ -593,5 +593,27 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/memories/retrieve/hybrid", json=invalid).status_code, 422)
 
 
+    def test_cors_origins_are_configurable_and_reject_wildcard(self):
+        with patch.dict(os.environ, {"ENGRAM_CORS_ORIGINS": "https://app.example.com, https://admin.example.com"}):
+            app = create_app(database_path=self.database, vector_size=32, api_key=self.api_key)
+        client = TestClient(app)
+        with client:
+            allowed = client.options("/memories", headers={
+                "Origin": "https://app.example.com",
+                "Access-Control-Request-Method": "GET",
+            })
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(allowed.headers.get("access-control-allow-origin"), "https://app.example.com")
+            denied = client.options("/memories", headers={
+                "Origin": "https://attacker.example",
+                "Access-Control-Request-Method": "GET",
+            })
+            self.assertNotEqual(denied.headers.get("access-control-allow-origin"), "https://attacker.example")
+
+        with patch.dict(os.environ, {"ENGRAM_CORS_ORIGINS": "*"}):
+            with self.assertRaisesRegex(ValueError, "explicit origins"):
+                create_app(database_path=self.database, vector_size=32, api_key=self.api_key)
+
+
 if __name__ == "__main__":
     unittest.main()
