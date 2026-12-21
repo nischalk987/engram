@@ -92,6 +92,42 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.json()["components"]["storage"], "degraded")
         self.assertEqual(response.json()["components"]["embedding_provider"], "ready")
 
+    def test_confidence_and_evidence_routes(self):
+        created = self.client.post("/memories", json={
+            "text": "api fact", "user_confidence": 0.8, "system_confidence": 0.6,
+        })
+        self.assertEqual(created.status_code, 201)
+        memory_id = created.json()["memory_id"]
+        current = self.client.get(f"/memories/{memory_id}/confidence")
+        self.assertEqual(current.status_code, 200)
+        self.assertEqual(current.json()["user_confidence"], 0.8)
+        evidence = self.client.post(f"/memories/{memory_id}/evidence", json={
+            "kind": "contradicts", "source_type": "test",
+            "provenance": "integration test", "strength": 1.0,
+        })
+        self.assertEqual(evidence.status_code, 200)
+        self.assertTrue(evidence.json()["needs_review"])
+        updated = self.client.put(f"/memories/{memory_id}/confidence", json={
+            "user_confidence": 0.9,
+        })
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["user_confidence"], 0.9)
+
+    def test_confidence_routes_validate_payload_and_require_auth(self):
+        created = self.client.post("/memories", json={"text": "api fact"}).json()
+        memory_id = created["memory_id"]
+        self.assertEqual(self.client.post(f"/memories/{memory_id}/evidence", json={
+            "kind": "unknown",
+        }).status_code, 422)
+        self.assertEqual(self.client.put(f"/memories/{memory_id}/confidence", json={
+            "user_confidence": 2.0,
+        }).status_code, 422)
+        client = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key
+        ))
+        with client:
+            self.assertEqual(client.get(f"/memories/{memory_id}/confidence").status_code, 401)
+
     def test_store_returns_normalized_memory(self):
         response = self.client.post("/memories", json={"text": "  hello ENGRAM  "})
         self.assertEqual(response.status_code, 201)
