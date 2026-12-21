@@ -25,8 +25,8 @@ class ConfidencePolicy:
 
     Each supporting or conflicting item contributes its bounded strength.
     Independent source IDs are counted once per evidence polarity. The
-    evidence strength is (support - conflict) / (support + conflict), mapped
-    to [0, 1]. With no evidence it is 0.5 (unknown), not certainty.
+    Evidence strength is supporting source strength divided by total source
+    strength. With no evidence it is 0.5 (unknown), not certainty.
     System-score changes are capped by max_system_delta per evidence update.
     """
     support_weight: float = 0.2
