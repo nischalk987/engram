@@ -246,9 +246,10 @@ the same source ID is counted once when aggregating strength, using that
 source's strongest item per polarity. Evidence history itself is retained.
 
 ConfidencePolicy makes the estimator deterministic and configurable.
-Defaults add 0.20 per unit supporting source, subtract 0.35 per unit
-conflicting source, clamp to [0, 1], and blend the result equally with
-evidence balance when evidence exists. A memory is marked needs_review
+Defaults add 0.20 per unit supporting source and subtract 0.35 per unit
+conflicting source. The net adjustment is capped to plus or minus 0.5 per
+evidence update, then the system estimate is clamped to [0, 1]. Evidence
+balance is reported separately and is not mixed into the system estimate. A memory is marked needs_review
 when conflicting evidence exists and either the estimated score is below
 0.35 or conflict strength is at least support strength. This rule is a
 review signal, not an automatic verdict or deletion.
