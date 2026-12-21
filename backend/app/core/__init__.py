@@ -8,6 +8,7 @@ from .embedding import (EmbeddingProvider, EmbeddingProviderError, HashEmbedding
                         SentenceTransformerEmbeddingProvider, create_embedding_provider)
 from .evaluation import EvaluationEngine, EvaluationError, EvaluationResult
 from .forgetting import ForgettingEngine, ForgettingError
+from .lifecycle import (LifecycleError, LifecycleEvent, LifecycleManager, LifecycleRecord, LifecycleState, RetentionPolicy)
 from .memory_system import (HybridRetrievalResult, MemoryRelationship, MemoryRetrievalResult,
                             MemorySystem, MemorySystemError, StoredMemory)
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
@@ -22,6 +23,7 @@ __all__ = [
     "SentenceTransformerEmbeddingProvider", "create_embedding_provider",
     "EvaluationEngine", "EvaluationError", "EvaluationResult",
     "ForgettingEngine", "ForgettingError",
+    "LifecycleError", "LifecycleEvent", "LifecycleManager", "LifecycleRecord", "LifecycleState", "RetentionPolicy",
     "HybridRetrievalResult", "MemoryRelationship", "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
     "RetrievalEngine", "RetrievalError", "RetrievalResult", "StoredMemory",
     "ImportResult", "MemoryTransferError", "export_memory_data", "export_memory_json", "import_memory_data",

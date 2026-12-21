@@ -206,3 +206,8 @@ The default hash embedding is not semantic and is never used implicitly.
 Inject a real semantic model or vector-index adapter. Expired and explicitly
 deleted/superseded metadata states are excluded. Discovery is read-only;
 merging, deleting, and scheduling are separate workflows.
+
+
+## Unified memory lifecycle
+
+See [Unified Memory Lifecycle](../docs/memory-lifecycle.md) for lifecycle states, transition rules, retention policies, persistence behavior, and Python API examples.
