@@ -252,6 +252,59 @@ class TemporalMemoryVersionTests(unittest.TestCase):
         history = system.get_temporal_history(second.memory_id)
         self.assertEqual([item.memory_id for item in history], [second.memory_id])
 
+    def test_multiple_temporal_supersedes_preserve_full_chain(self):
+        clock = [100.0]
+        system = MemorySystem(vector_size=16, clock=lambda: clock[0])
+        first = system.store("status: draft")
+        clock[0] = 200.0
+        second = system.supersede(first.memory_id, "status: review", valid_from=150.0)
+        clock[0] = 300.0
+        third = system.supersede(second.memory_id, "status: approved", valid_from=250.0)
+        self.assertEqual([item.memory_id for item in system.get_temporal_history(first.memory_id)],
+                         [first.memory_id, second.memory_id, third.memory_id])
+        self.assertEqual(system.resolve_temporal_fact(first.memory_id, as_of=175.0).selected.memory_id, second.memory_id)
+        self.assertEqual(system.resolve_temporal_fact(first.memory_id, as_of=275.0).selected.memory_id, third.memory_id)
+        with self.assertRaisesRegex(MemorySystemError, "latest version"):
+            system.supersede(first.memory_id, "branch should fail", valid_from=350.0)
+
+    def test_superseding_preserves_explicit_predecessor_end(self):
+        clock = [100.0]
+        system = MemorySystem(vector_size=16, clock=lambda: clock[0])
+        first = system.store("contract status", valid_from=100.0, valid_until=200.0)
+        clock[0] = 300.0
+        with self.assertRaisesRegex(MemorySystemError, "valid_until boundary"):
+            system.supersede(first.memory_id, "renewed contract", valid_from=250.0)
+        self.assertEqual(system._temporal_payload(first.memory_id)["valid_until"], 200.0)
+
+    def test_default_list_and_associative_recall_exclude_old_version(self):
+        clock = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: clock[0])
+        old = system.store("The current project owner is Alice.")
+        clock[0] = 200.0
+        new = system.supersede(old.memory_id, "The current project owner is Bob.", valid_from=150.0)
+        listed = system.list_memories()
+        self.assertEqual([item.memory_id for item in listed], [new.memory_id])
+        recalled = system.retrieve(system._patterns[old.memory_id])
+        matching_ids = {item.memory_id for item in system.match_retrieval(recalled)}
+        self.assertNotIn(old.memory_id, matching_ids)
+        self.assertIn(new.memory_id, matching_ids)
+
+    def test_initial_temporal_metadata_is_persisted_with_utc_string(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "temporal-initial.sqlite3"
+            system = MemorySystem(vector_size=16, database_path=db, clock=lambda: 100.0)
+            item = system.store("valid fact", valid_from="1970-01-01T00:01:40Z",
+                               valid_until="1970-01-01T00:03:20Z", recorded_at=101.0)
+            system.close()
+            restored = MemorySystem(vector_size=16, database_path=db, clock=lambda: 110.0)
+            data = restored._temporal_payload(item.memory_id)
+            self.assertEqual(data["valid_from"], 100.0)
+            self.assertEqual(data["valid_until"], 200.0)
+            self.assertEqual(data["recorded_at"], 101.0)
+            restored.close()
+
 if __name__ == "__main__":
     unittest.main()
 
