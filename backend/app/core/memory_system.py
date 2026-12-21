@@ -523,6 +523,13 @@ class MemorySystem:
                                       -item.semantic_score, item.memory.memory_id))
         return tuple(ranked[:top_k])
 
+    def discover_consolidation_candidates(self, similarity_provider, *, config=None, now=None):
+        """Discover related active memories without changing stored state."""
+        from .consolidation_discovery import discover_consolidation_candidates
+        return discover_consolidation_candidates(
+            self.list_memories(), similarity_provider, config=config, now=now
+        )
+
     def update(
         self, memory_id: int, text: str, *,
         metadata: Mapping[str, Any] | None = None,

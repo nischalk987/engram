@@ -190,3 +190,19 @@ Operational metrics contain counts and timings only. They do not include
 memory IDs, memory text, metadata, query strings, credentials, or personal
 data. For multi-worker deployments, aggregate metrics in an external
 monitoring system rather than treating process-local counters as global.
+
+
+### Read-only consolidation candidate discovery
+
+Call `MemorySystem.discover_consolidation_candidates(similarity_provider,
+config=...)` to find related active memories without changing them. The
+provider must implement `similarity(left_text, right_text)` and return a
+finite score from 0 to 1. Configure similarity/duplicate thresholds,
+minimum importance, minimum age, and the maximum eligible batch size with
+`ConsolidationDiscoveryConfig`. Results contain stable source memory IDs,
+group scores, reason codes, and pairwise score evidence.
+
+The default hash embedding is not semantic and is never used implicitly.
+Inject a real semantic model or vector-index adapter. Expired and explicitly
+deleted/superseded metadata states are excluded. Discovery is read-only;
+merging, deleting, and scheduling are separate workflows.

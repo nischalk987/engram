@@ -171,3 +171,57 @@ metadata. Store backup files with access controls, encrypt them at rest and
 in transit, avoid committing them to public repositories, and securely delete
 temporary copies when no longer needed. Validate the destination and keep an
 independent backup before importing into an existing database.
+
+
+## Read-only consolidation candidate discovery
+
+Candidate discovery is separate from consolidation execution. It never learns,
+updates, forgets, or deletes a memory. Supply an application-owned similarity
+provider implementing `similarity(left_text, right_text)` and returning a
+finite score from 0 to 1:
+
+```python
+from app.core import ConsolidationDiscoveryConfig, MemorySystem
+
+class MySemanticSimilarity:
+    def similarity(self, left_text, right_text):
+        # Delegate to an approved semantic model or vector index.
+        return semantic_index.cosine_similarity(left_text, right_text)
+
+with MemorySystem(vector_size=256) as memory:
+    candidates = memory.discover_consolidation_candidates(
+        MySemanticSimilarity(),
+        config=ConsolidationDiscoveryConfig(
+            similarity_threshold=0.82,
+            duplicate_threshold=0.97,
+            min_importance=0.2,
+            min_age_seconds=60,
+            max_memories=500,
+        ),
+    )
+    for candidate in candidates:
+        print(candidate.source_memory_ids, candidate.score, candidate.reasons)
+        for evidence in candidate.evidence:
+            print(evidence.left_memory_id, evidence.right_memory_id,
+                  evidence.score, evidence.reason)
+```
+
+Eligible active memories are compared pairwise. Scores at or above the
+similarity threshold create graph edges; connected components of two or more
+memories become deterministic candidate groups. The group score is the mean
+of its qualifying pair scores. Evidence identifies each pair and classifies
+it as high semantic similarity or likely duplicate. Source IDs and evidence
+are sorted deterministically.
+
+Expired memories are excluded by the active memory listing. Metadata flags
+`deleted=true`, `superseded=true`, or lifecycle/status values of deleted,
+expired, or superseded are also excluded. Minimum importance and age are
+configurable. Discovery fails closed for invalid provider scores and for
+eligible sets larger than max_memories.
+
+The default SHA-256 hash embedding provider is not a semantic similarity
+provider and is never used implicitly by discovery. Hosts must inject a
+semantic model, vector index, or another documented similarity implementation.
+No memory content is logged or included in candidate summaries; candidate
+evidence contains IDs, scores, and reason codes only. Candidate discovery
+does not perform a merge or mutate stored records.
