@@ -690,7 +690,7 @@ class MemorySystem:
                         "associative_similarity": {"value": associative, "weight": float(associative_weight), "contribution": associative_contribution, "status": "used"},
                         "importance": {"value": memory.importance, "status": "not_used"},
                         "recency": {"value": None, "status": "not_used"},
-                        "frequency": {"value": memory.access_count, "status": "not_used"},
+                        "frequency": {"value": None, "status": "not_used"},
                         "relationship_context": {"value": related, "status": "context_only" if related else "unavailable"},
                     },
                     "score_contributions": {"semantic": semantic_contribution, "associative": associative_contribution, "total": combined},
