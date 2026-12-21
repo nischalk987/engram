@@ -310,7 +310,13 @@ def create_app(
 
     @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"], dependencies=memory_auth)
     def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
-        stored = memory.store(payload.text, metadata=payload.metadata, tags=payload.tags, ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at, importance=payload.importance, user_confidence=payload.user_confidence, system_confidence=payload.system_confidence)
+        stored = memory.store(
+            payload.text, metadata=payload.metadata, tags=payload.tags,
+            ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at,
+            importance=payload.importance, user_confidence=payload.user_confidence,
+            system_confidence=payload.system_confidence, valid_from=payload.valid_from,
+            valid_until=payload.valid_until,
+        )
         return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
                               pattern=list(stored.pattern), metadata=stored.metadata or {},
                               tags=list(stored.tags), expires_at=stored.expires_at,
