@@ -22,6 +22,28 @@ from .metrics import evaluate_rankings
 DEFAULT_DATASET = Path(__file__).parent / "datasets" / "retrieval_v1.json"
 
 
+class CachingEmbeddingProvider:
+    """Memoize provider vectors so each distinct text is embedded only once."""
+
+    def __init__(self, provider: Any) -> None:
+        self._provider = provider
+        self._cache: dict[str, tuple[float, ...]] = {}
+        self.cache_hits = 0
+        self.cache_misses = 0
+        self.dimension = provider.dimension
+        self.model_name = getattr(provider, "model_name", None)
+
+    def encode(self, text: str) -> tuple[float, ...]:
+        cached = self._cache.get(text)
+        if cached is not None:
+            self.cache_hits += 1
+            return cached
+        vector = tuple(float(value) for value in self._provider.encode(text))
+        self._cache[text] = vector
+        self.cache_misses += 1
+        return vector
+
+
 def _percentile(values: list[float], percentile: float) -> float:
     if not values:
         return 0.0
@@ -66,14 +88,18 @@ def run_benchmark(
     seed: int = 17,
     top_k: int = 5,
     semantic_weights: tuple[float, ...] = (0.25, 0.5, 0.75),
+    progress: bool = False,
 ) -> dict[str, Any]:
     dataset = _load_dataset(dataset_path)
     memories = list(dataset["memories"])
     random.Random(seed).shuffle(memories)
 
-    provider = create_embedding_provider(
+    if progress:
+        print(f"Loading embedding provider: {provider_name}", flush=True)
+    raw_provider = create_embedding_provider(
         provider_name, dimension=dimension, model_name=model_name
     )
+    provider = CachingEmbeddingProvider(raw_provider)
     provider_metadata = {
         "name": provider_name,
         "model": getattr(provider, "model_name", None),
@@ -88,6 +114,8 @@ def run_benchmark(
         stored = system.store(item["text"])
         stable_key_by_runtime_id[stored.memory_id] = item["id"]
     setup_seconds = time.perf_counter() - started_memory
+    if progress:
+        print(f"Stored {len(memories)} memories in {setup_seconds:.2f}s", flush=True)
 
     configurations = [{"name": "associative_baseline", "semantic_weight": 0.0,
                        "associative_weight": 1.0}]
@@ -100,6 +128,8 @@ def run_benchmark(
 
     reports: dict[str, Any] = {}
     for config in configurations:
+        if progress:
+            print(f"Running {config['name']} ({len(dataset['queries'])} queries)...", flush=True)
         rankings: dict[str, list[str] | None] = {}
         latencies_ms: list[float] = []
         failures: dict[str, str] = {}
@@ -132,6 +162,9 @@ def run_benchmark(
                 failures[query_id] = type(exc).__name__
             finally:
                 latencies_ms.append((time.perf_counter() - started) * 1000)
+                completed = len(latencies_ms)
+                if progress and (completed == len(dataset["queries"]) or completed % 5 == 0):
+                    print(f"  {config['name']}: {completed}/{len(dataset['queries'])} queries", flush=True)
 
         metrics = evaluate_rankings(
             {query["id"]: query["relevant_memory_ids"] for query in dataset["queries"]},
@@ -201,6 +234,11 @@ def run_benchmark(
             "semantic_weights": list(semantic_weights),
             "memory_insertion_order": "seeded_shuffle",
         },
+        "embedding_cache": {
+            "hits": provider.cache_hits,
+            "misses": provider.cache_misses,
+            "unique_texts": len(provider._cache),
+        },
         "resource_usage": {
             "setup_seconds": setup_seconds,
             "peak_traced_bytes": peak_bytes,
@@ -231,7 +269,7 @@ def main() -> None:
         result = run_benchmark(
             dataset_path=args.dataset, provider_name=args.provider,
             model_name=args.model, dimension=args.dimension, seed=args.seed,
-            top_k=args.top_k, semantic_weights=weights,
+            top_k=args.top_k, semantic_weights=weights, progress=True,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
