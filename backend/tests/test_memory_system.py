@@ -168,6 +168,90 @@ class MemorySystemTests(unittest.TestCase):
             self.assertEqual(restored.list_relationships(), ())
             restored.close()
 
+
+
+class TemporalMemoryVersionTests(unittest.TestCase):
+    def test_supersede_preserves_previous_version_and_provenance(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: now[0])
+        original = system.store("The release date is June.")
+        now[0] = 200.0
+        revised = system.supersede(
+            original.memory_id, "The release date is July.",
+            valid_from=150.0, recorded_at=200.0, reason="confirmed by release owner",
+        )
+        self.assertNotEqual(original.memory_id, revised.memory_id)
+        self.assertEqual(system.get_memory(original.memory_id).text, "The release date is June.")
+        self.assertEqual(system.get_temporal_history(original.memory_id), (original, revised))
+        old_payload = system._temporal_payload(original.memory_id)
+        self.assertEqual(old_payload["valid_until"], 150.0)
+        self.assertEqual(old_payload["provenance"]["source_memory_id"], original.memory_id)
+        self.assertEqual(system.list_relationships()[-1].relationship_type, "supersedes")
+
+    def test_as_of_resolution_selects_correct_version_at_boundaries(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: now[0])
+        first = system.store("status: draft")
+        now[0] = 200.0
+        second = system.supersede(first.memory_id, "status: approved", valid_from=150.0)
+        before = system.resolve_temporal_fact(first.memory_id, as_of=149.999)
+        at_boundary = system.resolve_temporal_fact(first.memory_id, as_of=150.0)
+        self.assertEqual(before.status, "resolved")
+        self.assertEqual(before.selected.memory_id, first.memory_id)
+        self.assertEqual(at_boundary.status, "resolved")
+        self.assertEqual(at_boundary.selected.memory_id, second.memory_id)
+
+    def test_overlapping_temporal_versions_are_reported_as_ambiguous(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: now[0])
+        first = system.store("value one")
+        now[0] = 200.0
+        second = system.store("value two", metadata={
+            "_engram_temporal": {"valid_from": 150.0, "valid_until": 250.0, "recorded_at": 200.0}
+        })
+        system.create_relationship(first.memory_id, second.memory_id, "supersedes")
+        result = system.resolve_temporal_fact(first.memory_id, as_of=175.0)
+        self.assertEqual(result.status, "ambiguous")
+        self.assertIsNone(result.selected)
+        self.assertEqual([item.memory_id for item in result.candidates],
+                         [first.memory_id, second.memory_id])
+
+    def test_temporal_supersede_rejects_non_monotonic_or_invalid_intervals(self):
+        system = MemorySystem(vector_size=16, clock=lambda: 100.0)
+        original = system.store("original")
+        with self.assertRaisesRegex(MemorySystemError, "later than its predecessor"):
+            system.supersede(original.memory_id, "earlier", valid_from=100.0)
+        with self.assertRaisesRegex(MemorySystemError, "valid_until"):
+            system.supersede(original.memory_id, "bad interval", valid_from=101.0, valid_until=101.0)
+
+    def test_temporal_versions_survive_sqlite_restart(self):
+        import tempfile
+        from pathlib import Path
+        clock = [100.0]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "temporal.sqlite3"
+            system = MemorySystem(vector_size=16, database_path=path, clock=lambda: clock[0])
+            first = system.store("owner is Alice")
+            clock[0] = 200.0
+            second = system.supersede(first.memory_id, "owner is Bob", valid_from=150.0)
+            system.close()
+            restored = MemorySystem(vector_size=16, database_path=path, clock=lambda: clock[0])
+            result = restored.resolve_temporal_fact(first.memory_id, as_of=175.0)
+            self.assertEqual(result.selected.memory_id, second.memory_id)
+            self.assertEqual([item.text for item in restored.get_temporal_history(second.memory_id)],
+                             ["owner is Alice", "owner is Bob"])
+            restored.close()
+
+    def test_forgetting_a_version_removes_temporal_relationship(self):
+        system = MemorySystem(vector_size=16, clock=lambda: 100.0)
+        first = system.store("version one")
+        second = system.supersede(first.memory_id, "version two", valid_from=101.0)
+        system.forget(first.memory_id)
+        self.assertEqual(system.list_relationships(), ())
+        with self.assertRaises(MemorySystemError):
+            system.get_temporal_history(second.memory_id)
+
+
 if __name__ == "__main__":
     unittest.main()
 
