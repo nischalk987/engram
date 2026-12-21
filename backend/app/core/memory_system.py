@@ -437,7 +437,9 @@ class MemorySystem:
         now = self._clock()
         replacement = ForgettingEngine(self.vector_size)
         for mid in sorted(self._patterns):
-            if not self._is_expired(mid, now) and self._is_lifecycle_active(mid):
+            if (not self._is_expired(mid, now)
+                    and self._is_lifecycle_active(mid)
+                    and self._is_current_temporal_version(mid, now)):
                 pattern = self._patterns[mid]
                 replacement._association.learn(pattern)
                 replacement._memories[mid] = pattern
@@ -999,7 +1001,7 @@ class MemorySystem:
         start = self._temporal_timestamp(recorded if valid_from is None else valid_from, "valid_from", allow_none=False)
         end = self._temporal_timestamp(valid_until, "valid_until")
         if start <= old_start:
-            raise MemorySystemError("new version must start after its predecessor")
+            raise MemorySystemError("new version must start later than its predecessor")
         if end is not None and end <= start:
             raise MemorySystemError("valid_until must be later than valid_from")
         normalized = normalize_text(text)
@@ -1044,7 +1046,11 @@ class MemorySystem:
         self._importance[new_id] = new_importance
         self._next_memory_id += 1
         try:
-            self.create_relationship(memory_id, new_id, "supersedes")
+            relationship_id = self._next_relationship_id
+            self._relationships[relationship_id] = MemoryRelationship(
+                relationship_id, memory_id, new_id, "supersedes", self._clock()
+            )
+            self._next_relationship_id += 1
             self._persist()
         except Exception as exc:
             (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
