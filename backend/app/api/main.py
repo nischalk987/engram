@@ -19,6 +19,7 @@ from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, M
 from app.core.contradictions import ContradictionComparator
 
 from .schemas import (
+    ConsolidateMemoriesRequest, ConsolidationResponse,
     ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
     MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
     StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
