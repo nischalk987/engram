@@ -654,10 +654,9 @@ class MemorySystem:
             raise MemorySystemError("tag must be a non-empty string")
         if min_importance is not None:
             min_importance = _normalize_importance(min_importance)
-        if created_after is not None and (isinstance(created_after, bool) or not isinstance(created_after, (int, float)) or not math.isfinite(float(created_after))):
-            raise MemorySystemError("created_after must be a finite timestamp or null")
-        if created_before is not None and (isinstance(created_before, bool) or not isinstance(created_before, (int, float)) or not math.isfinite(float(created_before))):
-            raise MemorySystemError("created_before must be a finite timestamp or null")
+        for name, value in (("created_after", created_after), ("created_before", created_before)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))):
+                raise MemorySystemError(f"{name} must be a finite timestamp or null")
         if created_after is not None and created_before is not None and created_after > created_before:
             raise MemorySystemError("created_after cannot be after created_before")
         if not isinstance(lifecycle_states, Sequence) or isinstance(lifecycle_states, (str, bytes)) or not lifecycle_states:
@@ -765,10 +764,12 @@ class MemorySystem:
                            "status": "used" if available[name] and weights[name] > 0 else ("unavailable" if not available[name] else "zero_weight")}
                     for name in values
                 }
-                signals["semantic_similarity"]["provider"] = provider_name
-                signals["semantic_similarity"]["status"] = (
-                    "hash_not_semantic" if not semantic_available else signals["semantic_similarity"]["status"]
-                )
+                signals["semantic_similarity"] = {
+                    "value": semantic, "weight": weights["semantic"],
+                    "contribution": contributions["semantic"], "provider": provider_name,
+                    "status": "hash_not_semantic" if not semantic_available else signals["semantic_similarity"]["status"],
+                }
+                signals["associative_similarity"] = signals.pop("associative")
                 signals["relationship_context"] = {"value": related, "status": "context_only" if related else "unavailable"}
                 explanation = {
                     "ranking_method": "context_weighted_hybrid_v2",
