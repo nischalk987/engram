@@ -305,6 +305,68 @@ class TemporalMemoryVersionTests(unittest.TestCase):
             self.assertEqual(data["recorded_at"], 101.0)
             restored.close()
 
+class MemoryConsolidationTests(unittest.TestCase):
+    def test_consolidation_persists_provenance_and_retains_sources(self):
+        system = MemorySystem(vector_size=16)
+        first = system.store("source one", tags=["alpha"])
+        second = system.store("source two", tags=["beta"])
+        result, replayed = system.consolidate_memories([second.memory_id, first.memory_id], "merged")
+        self.assertFalse(replayed)
+        provenance = result.metadata["_engram_consolidation"]
+        self.assertEqual(provenance["source_memory_ids"], [first.memory_id, second.memory_id])
+        self.assertEqual([item["memory_id"] for item in provenance["sources"]], [first.memory_id, second.memory_id])
+        edges = system.list_relationships(result.memory_id)
+        self.assertEqual({edge.target_memory_id for edge in edges}, {first.memory_id, second.memory_id})
+        self.assertTrue(all(edge.relationship_type == "supports" for edge in edges))
+        self.assertEqual(system.get_lifecycle(first.memory_id).state.value, "active")
+        self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "active")
+
+    def test_consolidation_is_idempotent_for_same_key_and_payload(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        a, replayed_a = system.consolidate_memories([first.memory_id, second.memory_id], "merged", idempotency_key="request-1")
+        b, replayed_b = system.consolidate_memories([second.memory_id, first.memory_id], "merged", idempotency_key="request-1")
+        self.assertFalse(replayed_a)
+        self.assertTrue(replayed_b)
+        self.assertEqual(a.memory_id, b.memory_id)
+        self.assertEqual(system.memory_count, 3)
+
+    def test_consolidation_key_cannot_be_reused_for_different_payload(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        system.consolidate_memories([first.memory_id, second.memory_id], "merged", idempotency_key="same")
+        with self.assertRaisesRegex(MemorySystemError, "different consolidation"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "different", idempotency_key="same")
+
+    def test_consolidation_surfaces_conflicts_without_mutating_state(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        system.create_relationship(first.memory_id, second.memory_id, "contradicts")
+        before = (system.memory_count, system.list_relationships())
+        with self.assertRaisesRegex(MemorySystemError, "consolidation conflict"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "merged")
+        self.assertEqual((system.memory_count, system.list_relationships()), before)
+
+    def test_consolidation_rejects_missing_and_inactive_sources(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        with self.assertRaisesRegex(MemorySystemError, "unknown source"):
+            system.consolidate_memories([first.memory_id, 999], "merged")
+        system.transition_lifecycle(second.memory_id, "archived", reason="test")
+        with self.assertRaisesRegex(MemorySystemError, "inactive source"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "merged")
+
+    def test_consolidation_archive_is_opt_in(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        result, replayed = system.consolidate_memories(
+            [first.memory_id, second.memory_id], "merged", source_lifecycle="archive"
+        )
+        self.assertFalse(replayed)
+        self.assertEqual(system.get_lifecycle(first.memory_id).state.value, "archived")
+        self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "archived")
+        self.assertEqual(result.metadata["_engram_consolidation"]["source_lifecycle"], "archive")
+
 if __name__ == "__main__":
     unittest.main()
 
