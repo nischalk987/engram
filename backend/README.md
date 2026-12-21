@@ -56,6 +56,7 @@ are not validated. Read [PRODUCTION.md](PRODUCTION.md) before deploying.
 - Relationship CRUD and traversal under `/memories/relationships`.
 - Contradiction detection/review and confidence/evidence endpoints under
   `/memories/{memory_id}` and `/memories/contradictions`.
+- Safe consolidation: `POST /memories/consolidate` accepts explicitly selected active source IDs and proposed text. It stores source IDs, source text/metadata snapshots, and timestamps in `_engram_consolidation`, and creates directed `supports` edges from the result to every source. Known contradiction relationships or unresolved/confirmed contradiction records between selected sources return HTTP 409; consolidation never chooses a conflicting fact automatically. Sources are retained by default; `source_lifecycle: "archive"` opts into reversible archival. Source memories are never physically deleted by consolidation. Supply `idempotency_key` to safely retry an identical request; reusing a key with a different payload is rejected. Failures restore in-memory state and the persisted snapshot.
 - Temporal versions: `POST /memories/{memory_id}/supersede`,
   `POST /memories/{memory_id}/resolve`, and `GET /memories/{memory_id}/versions`.
 
