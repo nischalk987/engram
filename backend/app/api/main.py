@@ -19,7 +19,6 @@ from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, M
 from app.core.contradictions import ContradictionComparator
 
 from .schemas import (
-    ConsolidateMemoriesRequest, ConsolidationResponse,
     ForgetMemoryResponse, HealthResponse, MemoryListItem, MemoryListResponse,
     MemoryResponse, RetrieveMemoryRequest, RetrieveMemoryResponse,
     StoreMemoryRequest, UpdateMemoryRequest, CreateRelationshipRequest,
@@ -336,7 +335,7 @@ def create_app(
             reason=payload.get("reason"),
         )
 
-        @app.post("/memories/consolidate", response_model=ConsolidationResponse,
+    @app.post("/memories/consolidate", response_model=ConsolidationResponse,
               status_code=201, tags=["consolidation"], dependencies=memory_auth)
     def consolidate_memories(
         payload: ConsolidateMemoriesRequest,
