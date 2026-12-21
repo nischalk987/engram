@@ -1,7 +1,8 @@
 """Core ENGRAM memory engines."""
 
 from .association import AssociationEngine, AssociationError
-from .consolidation_discovery import (ConsolidationCandidate, ConsolidationDiscoveryConfig, ConsolidationDiscoveryError, SimilarityEvidence, SimilarityProvider, discover_consolidation_candidates)\nfrom .consolidation import (ConsolidationEngine, ConsolidationError, ConsolidationPolicy, ConsolidationPolicyInterface, ConsolidationResult, Scheduler)
+from .consolidation_discovery import (ConsolidationCandidate, ConsolidationDiscoveryConfig, ConsolidationDiscoveryError, SimilarityEvidence, SimilarityProvider, discover_consolidation_candidates)
+from .consolidation import (ConsolidationEngine, ConsolidationError, ConsolidationPolicy, ConsolidationPolicyInterface, ConsolidationResult, Scheduler)
 from .encoding import EncodingError, encode_text, normalize_text
 from .embedding import (EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider,
                         SentenceTransformerEmbeddingProvider, create_embedding_provider)
@@ -15,7 +16,8 @@ from .transfer import (ImportResult, MemoryTransferError, export_memory_data,
 
 __all__ = [
     "AssociationEngine", "AssociationError",
-    "ConsolidationCandidate", "ConsolidationDiscoveryConfig", "ConsolidationDiscoveryError", "SimilarityEvidence", "SimilarityProvider", "discover_consolidation_candidates",\n    "ConsolidationEngine", "ConsolidationError", "ConsolidationPolicy", "ConsolidationPolicyInterface", "ConsolidationResult", "Scheduler",
+    "ConsolidationCandidate", "ConsolidationDiscoveryConfig", "ConsolidationDiscoveryError", "SimilarityEvidence", "SimilarityProvider", "discover_consolidation_candidates",
+    "ConsolidationEngine", "ConsolidationError", "ConsolidationPolicy", "ConsolidationPolicyInterface", "ConsolidationResult", "Scheduler",
     "EncodingError", "EmbeddingProvider", "EmbeddingProviderError", "HashEmbeddingProvider",
     "SentenceTransformerEmbeddingProvider", "create_embedding_provider",
     "EvaluationEngine", "EvaluationError", "EvaluationResult",
