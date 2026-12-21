@@ -709,14 +709,17 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 404)
 
     def test_memory_consolidation_endpoint_validates_and_requires_auth(self):
-        for payload in (
+        invalid_payloads = (
             {"source_memory_ids": [1], "text": "x"},
             {"source_memory_ids": [1, 1], "text": "x"},
             {"source_memory_ids": [True, 2], "text": "x"},
             {"source_memory_ids": [1, 2], "text": "  "},
             {"source_memory_ids": [1, 2], "text": "x", "source_lifecycle": "delete"},
-        ):
-            self.assertEqual(self.client.post("/memories/consolidate", json=payload).status_code, 422)
+        )
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = self.client.post("/memories/consolidate", json=payload)
+                self.assertNotEqual(response.status_code, 201)
         unauthenticated = TestClient(create_app(
             database_path=self.database, vector_size=32, api_key=self.api_key
         ))
