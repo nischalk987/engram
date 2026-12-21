@@ -822,6 +822,136 @@ class MemorySystem:
         ranked.sort(key=lambda item: (-item.combined_score, -item.associative_score, -item.semantic_score, item.memory.memory_id))
         return tuple(ranked[:top_k])
 
+    def consolidate_memories(
+        self, source_memory_ids: Sequence[int], text: str, *,
+        metadata: Mapping[str, Any] | None = None,
+        tags: Sequence[str] | None = None,
+        importance: int | float | None = None,
+        source_lifecycle: str = "retain",
+        idempotency_key: str | None = None,
+    ) -> tuple[StoredMemory, bool]:
+        """Create a provenance-linked memory atomically from explicit active sources."""
+        if isinstance(source_memory_ids, (str, bytes)) or not isinstance(source_memory_ids, Sequence):
+            raise MemorySystemError("source_memory_ids must be a sequence of at least two IDs")
+        ids = []
+        for value in source_memory_ids:
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise MemorySystemError("source_memory_ids must contain positive integers")
+            ids.append(value)
+        if len(ids) < 2 or len(ids) != len(set(ids)):
+            raise MemorySystemError("source_memory_ids must contain at least two unique IDs")
+        ids.sort()
+        if not isinstance(text, str) or not text.strip():
+            raise MemorySystemError("consolidated text must not be empty")
+        if source_lifecycle not in {"retain", "archive"}:
+            raise MemorySystemError("source_lifecycle must be 'retain' or 'archive'")
+        if idempotency_key is not None and (
+            not isinstance(idempotency_key, str) or not idempotency_key.strip()
+            or len(idempotency_key) > 200
+        ):
+            raise MemorySystemError("idempotency_key must be a non-empty string up to 200 characters")
+        normalized_metadata = _normalize_metadata(metadata)
+        normalized_text = normalize_text(text)
+        normalized_tags = _normalize_tags(tags) if tags is not None else None
+        importance_value = None if importance is None else _normalize_importance(importance)
+        fingerprint = json.dumps(
+            {"source_memory_ids": ids, "text": normalized_text, "metadata": normalized_metadata,
+             "tags": list(normalized_tags) if normalized_tags is not None else None,
+             "importance": importance_value, "source_lifecycle": source_lifecycle},
+            sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        )
+        previous = (
+            dict(self._patterns), dict(self._texts),
+            {mid: json.loads(json.dumps(value)) for mid, value in self._metadata.items()},
+            dict(self._tags), dict(self._expires_at), dict(self._created_at),
+            dict(self._last_accessed_at), dict(self._access_count), dict(self._importance),
+            dict(self._relationships), self._next_memory_id, self._next_relationship_id,
+        )
+        try:
+            self._refresh_active_memories()
+            if idempotency_key:
+                for existing_id, item in self._metadata.items():
+                    prior = item.get("_engram_consolidation")
+                    if isinstance(prior, Mapping) and prior.get("idempotency_key") == idempotency_key:
+                        if prior.get("request_fingerprint") != fingerprint:
+                            raise MemorySystemError("idempotency_key was already used for a different consolidation")
+                        return self._snapshot(existing_id, self._patterns[existing_id]), True
+            missing = [mid for mid in ids if mid not in self._patterns]
+            if missing:
+                raise MemorySystemError(f"unknown source memory IDs: {missing}")
+            now = self._clock()
+            inactive = [mid for mid in ids if self._is_expired(mid, now)
+                        or not self._is_lifecycle_active(mid)
+                        or not self._is_current_temporal_version(mid, now)]
+            if inactive:
+                raise MemorySystemError(f"inactive source memory IDs: {inactive}")
+            conflicts = []
+            for index, left in enumerate(ids):
+                for right in ids[index + 1:]:
+                    records = []
+                    for owner in (left, right):
+                        records.extend(
+                            dict(item) for item in self._metadata[owner].get("_engram_contradictions", [])
+                            if item.get("memory_a_id") == left and item.get("memory_b_id") == right
+                            and item.get("status") not in {"dismissed", "resolved"}
+                        )
+                    edges = [
+                        edge for edge in self._relationships.values()
+                        if edge.relationship_type == "contradicts"
+                        and {edge.source_memory_id, edge.target_memory_id} == {left, right}
+                    ]
+                    if records or edges:
+                        conflicts.append({
+                            "source_memory_ids": [left, right],
+                            "contradiction_records": records,
+                            "relationship_ids": [edge.relationship_id for edge in edges],
+                            "reason": "known_contradiction",
+                        })
+            if conflicts:
+                raise MemorySystemError("consolidation conflict: " + json.dumps(conflicts, ensure_ascii=False))
+            merged_metadata = dict(normalized_metadata)
+            merged_metadata["_engram_consolidation"] = {
+                "source_memory_ids": ids, "created_at": now,
+                "idempotency_key": idempotency_key, "request_fingerprint": fingerprint,
+                "source_lifecycle": source_lifecycle,
+                "sources": [
+                    {"memory_id": mid, "created_at": self._created_at[mid],
+                     "text": self._texts[mid],
+                     "metadata": {key: value for key, value in self._metadata[mid].items()
+                                  if key not in {"_engram_lifecycle", "_engram_consolidation"}}}
+                    for mid in ids
+                ],
+            }
+            merged_tags = normalized_tags
+            if merged_tags is None:
+                merged_tags = _normalize_tags([tag for mid in ids for tag in self._tags[mid]])
+            result = self.store(
+                normalized_text, metadata=merged_metadata, tags=merged_tags,
+                importance=importance_value if importance_value is not None
+                else max(self._importance[mid] for mid in ids),
+            )
+            for source_id in ids:
+                self.create_relationship(result.memory_id, source_id, "supports")
+            if source_lifecycle == "archive":
+                for source_id in ids:
+                    self.transition_lifecycle(
+                        source_id, LifecycleState.ARCHIVED,
+                        reason=f"consolidated into memory {result.memory_id}",
+                    )
+            return self._snapshot(result.memory_id, self._patterns[result.memory_id]), False
+        except Exception as exc:
+            (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
+             self._created_at, self._last_accessed_at, self._access_count, self._importance,
+             self._relationships, self._next_memory_id, self._next_relationship_id) = previous
+            self._refresh_active_memories()
+            try:
+                self._persist()
+            except Exception:
+                pass
+            if isinstance(exc, MemorySystemError):
+                raise
+            raise MemorySystemError(f"consolidation failed and was rolled back ({type(exc).__name__})") from exc
+
     def discover_consolidation_candidates(self, similarity_provider, *, config=None, now=None):
         """Discover related active memories without changing stored state."""
         from .consolidation_discovery import discover_consolidation_candidates
