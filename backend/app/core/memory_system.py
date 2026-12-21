@@ -302,9 +302,9 @@ class MemorySystem:
     def _lifecycle_payload(self, memory_id: int) -> dict[str, Any]:
         payload = self._metadata[memory_id].get("_engram_lifecycle")
         if payload is None:
-            state = LifecycleState.EXPIRED if self._is_expired(memory_id) else LifecycleState.ACTIVE
+            state = LifecycleState.ACTIVE
             return {"state": state.value, "updated_at": self._created_at[memory_id],
-                    "reason": "expiration timestamp reached" if state == LifecycleState.EXPIRED else "created",
+                    "reason": "created",
                     "history": [{"state": state.value, "changed_at": self._created_at[memory_id],
                                  "reason": "created"}]}
         return payload
