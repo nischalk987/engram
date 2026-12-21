@@ -149,12 +149,20 @@ def create_app(
                 "duration_ms": round(duration_ms, 3),
             }})
 
+    cors_origins_raw = os.getenv("ENGRAM_CORS_ORIGINS")
+    cors_origins = (
+        ["http://localhost:5173", "http://127.0.0.1:5173"]
+        if cors_origins_raw is None
+        else [origin.strip() for origin in cors_origins_raw.split(",") if origin.strip()]
+    )
+    if "*" in cors_origins:
+        raise ValueError("ENGRAM_CORS_ORIGINS must list explicit origins; wildcard is not allowed")
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_origins=cors_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     )
 
     def get_memory_system(request: Request) -> MemorySystem:
