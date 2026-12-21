@@ -277,7 +277,7 @@ class MemorySystem:
                     or isinstance(target, bool) or not isinstance(target, int)
                     or source not in self._patterns or target not in self._patterns):
                 raise MemorySystemError("persisted relationship references an unknown memory")
-            if source == target or kind not in {"related_to", "supports", "contradicts"}:
+            if source == target or kind not in {"related_to", "supports", "contradicts", "supersedes"}:
                 raise MemorySystemError("invalid persisted memory relationship")
             key = (source, target, kind)
             if key in seen:
@@ -1315,8 +1315,8 @@ class MemorySystem:
         if not isinstance(relationship_type, str):
             raise MemorySystemError("relationship_type must be a supported string")
         kind = relationship_type.strip().lower()
-        if kind not in {"related_to", "supports", "contradicts"}:
-            raise MemorySystemError("relationship_type must be one of: related_to, supports, contradicts")
+        if kind not in {"related_to", "supports", "contradicts", "supersedes"}:
+            raise MemorySystemError("relationship_type must be one of: related_to, supports, contradicts, supersedes")
         for edge in self._relationships.values():
             if (edge.source_memory_id == source_memory_id and
                     edge.target_memory_id == target_memory_id and
