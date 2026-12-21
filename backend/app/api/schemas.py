@@ -14,6 +14,8 @@ class StoreMemoryRequest(BaseModel):
     importance: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False, strict=True)
     user_confidence: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
     system_confidence: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False, strict=True)
+    valid_from: float | str | None = None
+    valid_until: float | str | None = None
 
     @model_validator(mode="after")
     def validate_expiration_options(self):
@@ -89,6 +91,37 @@ class RetrieveMemoryRequest(BaseModel):
         if not value.strip():
             raise ValueError("text must not be empty or whitespace-only")
         return value
+
+
+class SupersedeMemoryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=100_000)
+    valid_from: float | str | None = None
+    valid_until: float | str | None = None
+    recorded_at: float | str | None = None
+    reason: str = Field(default="fact superseded", min_length=1, max_length=500)
+    metadata: dict[str, Any] | None = None
+    tags: list[str] | None = None
+    importance: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
+
+    @field_validator("text")
+    @classmethod
+    def reject_whitespace_only(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be empty or whitespace-only")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("reason must not be empty or whitespace-only")
+        return value.strip()
+
+
+class TemporalResolveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    as_of: float | str | None = None
 
 
 class HybridRetrieveMemoryRequest(BaseModel):
@@ -203,6 +236,25 @@ class MemoryListItem(BaseModel):
     last_accessed_at: float | None = None
     access_count: int = 0
     importance: float = 0.5
+
+
+class TemporalVersionItem(BaseModel):
+    memory_id: int
+    text: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: float
+    valid_from: float
+    valid_until: float | None = None
+    recorded_at: float | None = None
+    previous_version_id: int | None = None
+    reason: str | None = None
+
+
+class TemporalResolveResponse(BaseModel):
+    status: str
+    as_of: float
+    selected: TemporalVersionItem | None = None
+    candidates: list[TemporalVersionItem] = Field(default_factory=list)
 
 
 class MemoryListResponse(BaseModel):
