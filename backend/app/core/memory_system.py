@@ -128,6 +128,7 @@ class HybridRetrievalResult:
     semantic_score: float
     associative_score: float
     combined_score: float
+    explanation: dict[str, Any] | None = None
 
 
 class MemorySystem:
@@ -602,6 +603,9 @@ class MemorySystem:
         semantic_weight: float = 0.5,
         associative_weight: float = 0.5,
         max_iterations: int = 20,
+        explain: bool = False,
+        tag: str | None = None,
+        min_importance: float | None = None,
     ) -> tuple[HybridRetrievalResult, ...]:
         """Rank active memories using weighted semantic and associative similarity.
 
@@ -631,6 +635,17 @@ class MemorySystem:
                             rel_tol=0.0, abs_tol=1e-9):
             raise MemorySystemError("semantic_weight and associative_weight must sum to 1")
 
+        if not isinstance(explain, bool):
+            raise MemorySystemError("explain must be a boolean")
+        if tag is not None and (not isinstance(tag, str) or not tag.strip()):
+            raise MemorySystemError("tag must be a non-empty string")
+        if min_importance is not None:
+            min_importance = _normalize_importance(min_importance)
+        normalized_tag = tag.strip().casefold() if tag is not None else None
+        applied_filters = {
+            "tag": normalized_tag, "min_importance": min_importance,
+            "active_only": True, "expiration_excluded": True,
+        }
         query_vector = self._embedding_vector(text)
         self._refresh_active_memories()
         if not self._forgetting.get_memories():
@@ -644,12 +659,50 @@ class MemorySystem:
         for memory_id in sorted(self._patterns):
             if self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
                 continue
+            if normalized_tag is not None and normalized_tag not in {item.casefold() for item in self._tags[memory_id]}:
+                continue
+            if min_importance is not None and self._importance[memory_id] < min_importance:
+                continue
             memory = self._snapshot(memory_id, self._patterns[memory_id])
             candidate_vector = self._embedding_vector(memory.text)
             semantic = self._cosine_similarity(query_vector, candidate_vector)
             associative = sum(a == b for a, b in zip(self._patterns[memory_id], recalled_pattern)) / self.vector_size
-            combined = float(semantic_weight) * semantic + float(associative_weight) * associative
-            ranked.append(HybridRetrievalResult(memory, semantic, associative, combined))
+            semantic_contribution = float(semantic_weight) * semantic
+            associative_contribution = float(associative_weight) * associative
+            combined = semantic_contribution + associative_contribution
+            explanation = None
+            if explain:
+                related = []
+                for edge in self.list_relationships(memory.memory_id):
+                    other_id = edge.target_memory_id if edge.source_memory_id == memory.memory_id else edge.source_memory_id
+                    related.append({
+                        "relationship_id": edge.relationship_id,
+                        "source_memory_id": edge.source_memory_id,
+                        "target_memory_id": edge.target_memory_id,
+                        "relationship_type": edge.relationship_type,
+                        "related_memory_id": other_id,
+                    })
+                explanation = {
+                    "ranking_method": "weighted_hybrid_v1",
+                    "score_formula": "semantic_weight * semantic_score + associative_weight * associative_score",
+                    "signals": {
+                        "semantic_similarity": {"value": semantic, "weight": float(semantic_weight), "contribution": semantic_contribution, "status": "used"},
+                        "associative_similarity": {"value": associative, "weight": float(associative_weight), "contribution": associative_contribution, "status": "used"},
+                        "importance": {"value": memory.importance, "status": "not_used"},
+                        "recency": {"value": None, "status": "not_used"},
+                        "frequency": {"value": None, "status": "not_used"},
+                        "relationship_context": {"value": related, "status": "context_only" if related else "unavailable"},
+                    },
+                    "score_contributions": {"semantic": semantic_contribution, "associative": associative_contribution, "total": combined},
+                    "filters": {**applied_filters, "candidate_passed": True},
+                    "supporting_source_memory_ids": sorted({
+                        mid for item in related if item["relationship_type"] == "supports"
+                        for mid in (item["source_memory_id"], item["target_memory_id"])
+                    }),
+                    "relationship_paths": related,
+                    "tie_break": ["combined_score_desc", "associative_score_desc", "semantic_score_desc", "memory_id_asc"],
+                }
+            ranked.append(HybridRetrievalResult(memory, semantic, associative, combined, explanation))
 
         ranked.sort(key=lambda item: (-item.combined_score, -item.associative_score,
                                       -item.semantic_score, item.memory.memory_id))

@@ -98,6 +98,14 @@ class HybridRetrieveMemoryRequest(BaseModel):
     semantic_weight: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     associative_weight: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     max_iterations: int = Field(default=20, ge=1, le=10_000)
+    explain: bool = False
+    tag: str | None = Field(default=None, min_length=1, max_length=100)
+    min_importance: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+    @field_validator("tag")
+    @classmethod
+    def normalize_tag(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
 
     @field_validator("text")
     @classmethod
@@ -113,12 +121,31 @@ class HybridRetrieveMemoryRequest(BaseModel):
         return self
 
 
+class RetrievalSignalExplanation(BaseModel):
+    value: Any = None
+    weight: float | None = None
+    contribution: float | None = None
+    status: str
+
+
+class RetrievalExplanation(BaseModel):
+    ranking_method: str
+    score_formula: str
+    signals: dict[str, RetrievalSignalExplanation]
+    score_contributions: dict[str, float]
+    filters: dict[str, Any]
+    supporting_source_memory_ids: list[int]
+    relationship_paths: list[dict[str, Any]]
+    tie_break: list[str]
+
+
 class HybridRetrievalItem(BaseModel):
     memory_id: int
     text: str
     semantic_score: float
     associative_score: float
     combined_score: float
+    explanation: RetrievalExplanation | None = None
 
 
 class HybridRetrieveMemoryResponse(BaseModel):

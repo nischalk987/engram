@@ -276,3 +276,26 @@ represented in the existing typed relationship graph when a source memory ID
 is provided. No automated system can infer truth from these scores alone;
 source quality, independence, recency, and domain context still require
 application judgement.
+
+
+## Explainable hybrid retrieval
+
+Hybrid retrieval can return a structured explanation per ranked result. Explanations are opt-in (`explain=True`) to keep lightweight calls small:
+
+```python
+results = memory.hybrid_retrieve_text(
+    "query text", top_k=5, semantic_weight=0.7,
+    associative_weight=0.3, explain=True,
+    tag="work", min_importance=0.2,
+)
+for item in results:
+    print(item.memory.memory_id, item.combined_score)
+    print(item.explanation["score_contributions"])
+    print(item.explanation["signals"])
+```
+
+The explanation is assembled during the same candidate-scoring pass as the ranker. Semantic and associative contributions are exactly `weight * score`, and their sum equals the returned combined score. Importance, recency, and access frequency are reported as `not_used` because the current formula does not use them. Relationship context lists incident edges and supporting source memory IDs but does not change ranking; it is marked `context_only`. Missing relationship context is `unavailable`.
+
+Optional `tag` and `min_importance` filters are applied before ranking; normalized filter values and active/expiration rules are included in the explanation. Importance is a filter only, not a scoring boost. Deterministic ordering remains combined score descending, associative score descending, semantic score descending, then memory ID ascending. No prompts, credentials, embedding vectors, or private configuration are returned.
+
+HTTP callers can set `"explain": true` in `POST /memories/retrieve/hybrid` to receive explanations. Omit it or set false for the lightweight response.
