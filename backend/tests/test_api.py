@@ -678,10 +678,6 @@ class MemoryApiTests(unittest.TestCase):
         with unauthenticated:
             self.assertEqual(unauthenticated.post("/memories/1/resolve", json={}).status_code, 401)
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_memory_consolidation_endpoint_provenance_and_idempotency(self):
         first = self.client.post("/memories", json={"text": "source one"}).json()
         second = self.client.post("/memories", json={"text": "source two"}).json()
@@ -728,3 +724,6 @@ if __name__ == "__main__":
             response = unauthenticated.post("/memories/consolidate", json={
                 "source_memory_ids": [1, 2], "text": "x"})
             self.assertEqual(response.status_code, 401)
+
+if __name__ == "__main__":
+    unittest.main()
