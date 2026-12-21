@@ -264,3 +264,28 @@ typed `contradicts` relationship; resolving or dismissing it does not delete
 either source memory. Physically forgetting either source removes its candidate
 record and relationship edges. Operational logs must never contain memory text,
 comparator evidence, or metadata.
+
+
+### Context-aware hybrid retrieval
+
+`POST /memories/retrieve/hybrid` supports filtering before scoring with
+`lifecycle_states` (active by default), `created_after`, `created_before`,
+`memory_type` (stored in metadata key `type`), `metadata_filters`, `tag`,
+and `min_importance`. Deleted, expired-by-timestamp, and lifecycle-expired
+memories are never candidates. The associative recall matrix is built only from
+the eligible candidate set, so excluded memories cannot affect recall.
+
+Five finite ranking weights must each be in [0, 1] and sum to 1:
+`semantic_weight` (default 0.4), `associative_weight` (0.3),
+`importance_weight` (0.1), `recency_weight` (0.1), and
+`frequency_weight` (0.1). Recency uses a 30-day half-life; frequency uses
+log-normalized access counts relative to the eligible set. Missing usage
+statistics contribute zero and are marked unavailable in opt-in explanations.
+Tie-breaking is combined score, associative score, semantic score, then
+ascending memory ID.
+
+The default hash embedding provider is deterministic but not semantic. Its
+semantic component is explicitly labeled `hash_not_semantic` in explanations;
+use a semantic embedding provider for meaningful semantic similarity. Set
+`explain=true` to inspect all component values, weights, contributions,
+provider identity, filter criteria, and tie-break order.
