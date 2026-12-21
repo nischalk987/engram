@@ -997,6 +997,8 @@ class MemorySystem:
         end = self._temporal_timestamp(valid_until, "valid_until")
         if start <= old_start:
             raise MemorySystemError("new version must start later than its predecessor")
+        if old_end is not None and start < old_end:
+            raise MemorySystemError("new version cannot start before the predecessor ends")
         if end is not None and end <= start:
             raise MemorySystemError("valid_until must be later than valid_from")
         normalized = normalize_text(text)
