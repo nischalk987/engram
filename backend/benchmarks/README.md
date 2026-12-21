@@ -38,6 +38,11 @@ python -m benchmarks.runner --dataset benchmarks/datasets/retrieval_v1.json --ou
 
 The optional semantic provider requires the separately installed
 `sentence-transformers` package and may download model weights on first use.
+The CLI prints provider-loading, setup, and per-configuration query progress so
+slow model initialization or retrieval work is visible. The runner memoizes
+embeddings by normalized text across queries and weight configurations; the
+JSON report includes cache hits, misses, and unique-text counts. This preserves
+provider output while avoiding repeated encoding of identical text.
 The default hash provider is deterministic/offline, but its cosine scores do
 not represent semantic meaning. Use a named provider/model when interpreting
 semantic retrieval results.
