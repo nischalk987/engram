@@ -3,6 +3,7 @@
 from .association import AssociationEngine, AssociationError
 from .consolidation_discovery import (ConsolidationCandidate, ConsolidationDiscoveryConfig, ConsolidationDiscoveryError, SimilarityEvidence, SimilarityProvider, discover_consolidation_candidates)
 from .confidence import ConfidenceError, ConfidencePolicy, MemoryConfidence, evaluate_confidence
+from .contradictions import ContradictionAssessment, ContradictionComparator
 from .consolidation import (ConsolidationEngine, ConsolidationError, ConsolidationPolicy, ConsolidationPolicyInterface, ConsolidationResult, Scheduler)
 from .encoding import EncodingError, encode_text, normalize_text
 from .embedding import (EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider,
@@ -20,6 +21,7 @@ __all__ = [
     "AssociationEngine", "AssociationError",
     "ConsolidationCandidate", "ConsolidationDiscoveryConfig", "ConsolidationDiscoveryError", "SimilarityEvidence", "SimilarityProvider", "discover_consolidation_candidates",
     "ConfidenceError", "ConfidencePolicy", "MemoryConfidence", "evaluate_confidence",
+    "ContradictionAssessment", "ContradictionComparator",
     "ConsolidationEngine", "ConsolidationError", "ConsolidationPolicy", "ConsolidationPolicyInterface", "ConsolidationResult", "Scheduler",
     "EncodingError", "EmbeddingProvider", "EmbeddingProviderError", "HashEmbeddingProvider",
     "SentenceTransformerEmbeddingProvider", "create_embedding_provider",
