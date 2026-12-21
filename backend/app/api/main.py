@@ -60,6 +60,12 @@ def create_app(
     if isinstance(max_request_bytes, bool) or not isinstance(max_request_bytes, int) or max_request_bytes <= 0:
         raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer")
     try:
+            max_request_bytes = int(os.getenv("ENGRAM_MAX_REQUEST_BYTES", str(1024 * 1024)))
+        except ValueError as exc:
+            raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer") from exc
+    if isinstance(max_request_bytes, bool) or not isinstance(max_request_bytes, int) or max_request_bytes <= 0:
+        raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer")
+    try:
         if embedding_provider is None:
             provider_name = os.getenv("ENGRAM_EMBEDDING_PROVIDER", "hash")
             if provider_name.strip().lower() in {"hash", "deterministic"}:
@@ -143,41 +149,6 @@ def create_app(
         started = time.perf_counter()
         status_code = 500
         try:
-            # Reject oversized payloads before JSON parsing or endpoint work.
-            # Content-Length is checked first; chunked bodies are counted while
-            # receiving and are never logged.
-            content_length = request.headers.get("content-length")
-            if content_length is not None:
-                try:
-                    declared_length = int(content_length)
-                except ValueError:
-                    response = JSONResponse(
-                        status_code=400, content={"detail": "Invalid Content-Length header"}
-                    )
-                    response.headers["X-Request-ID"] = request_id
-                    status_code = response.status_code
-                    return response
-                if declared_length < 0 or declared_length > max_request_bytes:
-                    response = JSONResponse(
-                        status_code=413, content={"detail": "Request body too large"}
-                    )
-                    response.headers["X-Request-ID"] = request_id
-                    status_code = response.status_code
-                    return response
-
-            body = await request.body()
-            if len(body) > max_request_bytes:
-                response = JSONResponse(
-                    status_code=413, content={"detail": "Request body too large"}
-                )
-                response.headers["X-Request-ID"] = request_id
-                status_code = response.status_code
-                return response
-
-            async def receive_body():
-                return {"type": "http.request", "body": body, "more_body": False}
-
-            request = Request(request.scope, receive_body)
             response = await call_next(request)
             status_code = response.status_code
             response.headers["X-Request-ID"] = request_id
