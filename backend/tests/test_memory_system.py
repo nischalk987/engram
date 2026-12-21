@@ -367,6 +367,254 @@ class MemoryConsolidationTests(unittest.TestCase):
         self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "archived")
         self.assertEqual(result.metadata["_engram_consolidation"]["source_lifecycle"], "archive")
 
+class MemoryConsolidationTests(unittest.TestCase):
+    def test_consolidation_persists_provenance_and_retains_sources(self):
+        system = MemorySystem(vector_size=16)
+        first = system.store("source one", tags=["alpha"])
+        second = system.store("source two", tags=["beta"])
+        result, replayed = system.consolidate_memories([second.memory_id, first.memory_id], "merged")
+        self.assertFalse(replayed)
+        provenance = result.metadata["_engram_consolidation"]
+        self.assertEqual(provenance["source_memory_ids"], [first.memory_id, second.memory_id])
+        self.assertEqual([item["memory_id"] for item in provenance["sources"]], [first.memory_id, second.memory_id])
+        edges = system.list_relationships(result.memory_id)
+        self.assertEqual({edge.target_memory_id for edge in edges}, {first.memory_id, second.memory_id})
+        self.assertTrue(all(edge.relationship_type == "supports" for edge in edges))
+        self.assertEqual(system.get_lifecycle(first.memory_id).state.value, "active")
+        self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "active")
+
+    def test_consolidation_is_idempotent_for_same_key_and_payload(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        a, replayed_a = system.consolidate_memories([first.memory_id, second.memory_id], "merged", idempotency_key="request-1")
+        b, replayed_b = system.consolidate_memories([second.memory_id, first.memory_id], "merged", idempotency_key="request-1")
+        self.assertFalse(replayed_a)
+        self.assertTrue(replayed_b)
+        self.assertEqual(a.memory_id, b.memory_id)
+        self.assertEqual(system.memory_count, 3)
+
+    def test_consolidation_key_cannot_be_reused_for_different_payload(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        system.consolidate_memories([first.memory_id, second.memory_id], "merged", idempotency_key="same")
+        with self.assertRaisesRegex(MemorySystemError, "different consolidation"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "different", idempotency_key="same")
+
+    def test_consolidation_surfaces_conflicts_without_mutating_state(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        system.create_relationship(first.memory_id, second.memory_id, "contradicts")
+        before = (system.memory_count, system.list_relationships())
+        with self.assertRaisesRegex(MemorySystemError, "consolidation conflict"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "merged")
+        self.assertEqual((system.memory_count, system.list_relationships()), before)
+
+    def test_consolidation_rejects_missing_and_inactive_sources(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        with self.assertRaisesRegex(MemorySystemError, "unknown source"):
+            system.consolidate_memories([first.memory_id, 999], "merged")
+        system.transition_lifecycle(second.memory_id, "archived", reason="test")
+        with self.assertRaisesRegex(MemorySystemError, "inactive source"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "merged")
+
+    def test_consolidation_archive_is_opt_in(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        result, replayed = system.consolidate_memories(
+            [first.memory_id, second.memory_id], "merged", source_lifecycle="archive"
+        )
+        self.assertFalse(replayed)
+        self.assertEqual(system.get_lifecycle(first.memory_id).state.value, "archived")
+        self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "archived")
+        self.assertEqual(result.metadata["_engram_consolidation"]["source_lifecycle"], "archive")
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+    def test_relationship_traversal_supports_depth_directions_and_filters(self):
+        system = MemorySystem(vector_size=16)
+        a, b, c, d = [system.store(value) for value in ("a", "b", "c", "d")]
+        system.create_relationship(a.memory_id, b.memory_id, "supports")
+        system.create_relationship(b.memory_id, c.memory_id, "related_to")
+        system.create_relationship(d.memory_id, a.memory_id, "contradicts")
+
+        outgoing = system.traverse_relationships(a.memory_id, max_depth=2)
+        self.assertEqual([(item.memory_id, depth) for item, depth in outgoing],
+                         [(b.memory_id, 1), (c.memory_id, 2)])
+        incoming = system.traverse_relationships(a.memory_id, direction="incoming")
+        self.assertEqual([(item.memory_id, depth) for item, depth in incoming],
+                         [(d.memory_id, 1)])
+        both = system.traverse_relationships(a.memory_id, direction="both", max_depth=2)
+        self.assertEqual([(item.memory_id, depth) for item, depth in both],
+                         [(b.memory_id, 1), (d.memory_id, 1), (c.memory_id, 2)])
+        filtered = system.traverse_relationships(
+            a.memory_id, max_depth=3, relationship_types=["supports"]
+        )
+        self.assertEqual([item.memory_id for item, _ in filtered], [b.memory_id])
+
+    def test_relationship_traversal_handles_cycles_and_is_deterministic(self):
+        system = MemorySystem(vector_size=8)
+        a, b, c = [system.store(value) for value in ("a", "b", "c")]
+        system.create_relationship(a.memory_id, b.memory_id)
+        system.create_relationship(b.memory_id, c.memory_id)
+        system.create_relationship(c.memory_id, a.memory_id)
+        system.create_relationship(a.memory_id, c.memory_id)
+        results = system.traverse_relationships(a.memory_id, direction="both", max_depth=10)
+        self.assertEqual([(item.memory_id, depth) for item, depth in results],
+                         [(b.memory_id, 1), (c.memory_id, 1)])
+
+    def test_relationship_traversal_validates_arguments_and_excludes_expired_memories(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=8, clock=lambda: now[0])
+        a = system.store("start")
+        live = system.store("live")
+        expired = system.store("expired", ttl_seconds=1)
+        system.create_relationship(a.memory_id, live.memory_id)
+        system.create_relationship(a.memory_id, expired.memory_id)
+        now[0] += 2
+        results = system.traverse_relationships(a.memory_id)
+        self.assertEqual([item.memory_id for item, _ in results], [live.memory_id])
+        for kwargs in (
+            {"direction": "sideways"},
+            {"max_depth": 0},
+            {"max_depth": True},
+            {"limit": 0},
+            {"limit": 1001},
+            {"relationship_types": ["unknown"]},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(MemorySystemError):
+                system.traverse_relationships(a.memory_id, **kwargs)
+        with self.assertRaises(MemorySystemError):
+            system.traverse_relationships(999)
+
+
+    def test_relationship_traversal_respects_limit_and_empty_type_filter(self):
+        system = MemorySystem(vector_size=8)
+        a, b, c, d = [system.store(value) for value in ("root", "one", "two", "three")]
+        for target in (b, c, d):
+            system.create_relationship(a.memory_id, target.memory_id)
+        limited = system.traverse_relationships(a.memory_id, limit=2)
+        self.assertEqual([item.memory_id for item, _ in limited],
+                         [b.memory_id, c.memory_id])
+        self.assertEqual(system.traverse_relationships(
+            a.memory_id, relationship_types=[]), ())
+
+
+
+class FakeEmbeddingProvider:
+    dimension = 4
+
+    def __init__(self, values=None, error=None):
+        self.values = [0.25, -0.5, 0.75, -1.0] if values is None else values
+        self.error = error
+        self.seen = []
+
+    def encode(self, text):
+        self.seen.append(text)
+        if self.error:
+            raise self.error
+        return self.values
+
+
+class EmbeddingProviderMemorySystemTests(unittest.TestCase):
+    def test_injected_provider_is_used_for_store_update_and_text_retrieval(self):
+        provider = FakeEmbeddingProvider()
+        system = MemorySystem(embedding_provider=provider)
+        stored = system.store("  Semantic Memory  ")
+        self.assertEqual(stored.pattern, (1, -1, 1, -1))
+        self.assertEqual(provider.seen, ["Semantic Memory"])
+        updated = system.update(stored.memory_id, "updated semantic memory")
+        self.assertEqual(updated.pattern, (1, -1, 1, -1))
+        system.retrieve_text("query semantic memory")
+        self.assertEqual(provider.seen[-1], "query semantic memory")
+
+    def test_provider_dimension_is_used_and_mismatch_is_rejected(self):
+        system = MemorySystem(embedding_provider=FakeEmbeddingProvider())
+        self.assertEqual(system.vector_size, 4)
+        with self.assertRaises(MemorySystemError):
+            MemorySystem(vector_size=8, embedding_provider=FakeEmbeddingProvider())
+
+    def test_invalid_provider_vectors_are_rejected(self):
+        invalid_vectors = ([1, 2], [1, 2, float("nan"), 4],
+                           [1, 2, float("inf"), 4], [1, True, 3, 4],
+                           [1, "2", 3, 4], "not-a-vector")
+        for values in invalid_vectors:
+            with self.subTest(values=values):
+                system = MemorySystem(embedding_provider=FakeEmbeddingProvider(values=values))
+                with self.assertRaises(MemorySystemError):
+                    system.store("invalid provider output")
+
+    def test_provider_failure_is_reported_as_memory_system_error(self):
+        provider = FakeEmbeddingProvider(error=RuntimeError("model unavailable"))
+        system = MemorySystem(embedding_provider=provider)
+        with self.assertRaisesRegex(MemorySystemError, "embedding provider failed"):
+            system.store("provider failure")
+
+
+class MemoryConsolidationTests(unittest.TestCase):
+    def test_consolidation_persists_provenance_and_retains_sources(self):
+        system = MemorySystem(vector_size=16)
+        first = system.store("source one", tags=["alpha"])
+        second = system.store("source two", tags=["beta"])
+        result, replayed = system.consolidate_memories([second.memory_id, first.memory_id], "merged")
+        self.assertFalse(replayed)
+        provenance = result.metadata["_engram_consolidation"]
+        self.assertEqual(provenance["source_memory_ids"], [first.memory_id, second.memory_id])
+        self.assertEqual([item["memory_id"] for item in provenance["sources"]], [first.memory_id, second.memory_id])
+        edges = system.list_relationships(result.memory_id)
+        self.assertEqual({edge.target_memory_id for edge in edges}, {first.memory_id, second.memory_id})
+        self.assertTrue(all(edge.relationship_type == "supports" for edge in edges))
+        self.assertEqual(system.get_lifecycle(first.memory_id).state.value, "active")
+        self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "active")
+
+    def test_consolidation_is_idempotent_for_same_key_and_payload(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        a, replayed_a = system.consolidate_memories([first.memory_id, second.memory_id], "merged", idempotency_key="request-1")
+        b, replayed_b = system.consolidate_memories([second.memory_id, first.memory_id], "merged", idempotency_key="request-1")
+        self.assertFalse(replayed_a)
+        self.assertTrue(replayed_b)
+        self.assertEqual(a.memory_id, b.memory_id)
+        self.assertEqual(system.memory_count, 3)
+
+    def test_consolidation_key_cannot_be_reused_for_different_payload(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        system.consolidate_memories([first.memory_id, second.memory_id], "merged", idempotency_key="same")
+        with self.assertRaisesRegex(MemorySystemError, "different consolidation"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "different", idempotency_key="same")
+
+    def test_consolidation_surfaces_conflicts_without_mutating_state(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        system.create_relationship(first.memory_id, second.memory_id, "contradicts")
+        before = (system.memory_count, system.list_relationships())
+        with self.assertRaisesRegex(MemorySystemError, "consolidation conflict"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "merged")
+        self.assertEqual((system.memory_count, system.list_relationships()), before)
+
+    def test_consolidation_rejects_missing_and_inactive_sources(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        with self.assertRaisesRegex(MemorySystemError, "unknown source"):
+            system.consolidate_memories([first.memory_id, 999], "merged")
+        system.transition_lifecycle(second.memory_id, "archived", reason="test")
+        with self.assertRaisesRegex(MemorySystemError, "inactive source"):
+            system.consolidate_memories([first.memory_id, second.memory_id], "merged")
+
+    def test_consolidation_archive_is_opt_in(self):
+        system = MemorySystem(vector_size=16)
+        first, second = system.store("one"), system.store("two")
+        result, replayed = system.consolidate_memories(
+            [first.memory_id, second.memory_id], "merged", source_lifecycle="archive"
+        )
+        self.assertFalse(replayed)
+        self.assertEqual(system.get_lifecycle(first.memory_id).state.value, "archived")
+        self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "archived")
+        self.assertEqual(result.metadata["_engram_consolidation"]["source_lifecycle"], "archive")
+
 if __name__ == "__main__":
     unittest.main()
 
