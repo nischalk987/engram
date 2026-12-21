@@ -617,7 +617,7 @@ class MemoryApiTests(unittest.TestCase):
 
 
 
-    def test_temporal_supersede_and_as_of_resolve_endpoints(self):
+def test_temporal_supersede_and_as_of_resolve_endpoints(self):
         original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
         revised = self.client.post(
             f"/memories/{original['memory_id']}/supersede",
@@ -669,7 +669,7 @@ class MemoryApiTests(unittest.TestCase):
                 unauthenticated.post("/memories/1/resolve", json={}).status_code, 401
             )
 
-    def test_temporal_supersede_and_as_of_resolve_endpoints(self):
+def test_temporal_supersede_and_as_of_resolve_endpoints(self):
         original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
         revised = self.client.post(
             f"/memories/{original['memory_id']}/supersede",
@@ -702,7 +702,7 @@ class MemoryApiTests(unittest.TestCase):
         with unauthenticated:
             self.assertEqual(unauthenticated.post("/memories/1/resolve", json={}).status_code, 401)
 
-    def test_temporal_supersede_and_as_of_resolve_endpoints(self):
+def test_temporal_supersede_and_as_of_resolve_endpoints(self):
         original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
         revised = self.client.post(
             f"/memories/{original['memory_id']}/supersede",
