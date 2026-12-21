@@ -16,6 +16,7 @@ class StoreMemoryRequest(BaseModel):
     system_confidence: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False, strict=True)
     valid_from: float | str | None = None
     valid_until: float | str | None = None
+    recorded_at: float | str | None = None
 
     @model_validator(mode="after")
     def validate_expiration_options(self):
