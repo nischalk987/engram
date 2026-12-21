@@ -658,8 +658,10 @@ class MemorySystem:
         self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int):
             raise MemorySystemError("memory_id must be an integer")
-        if memory_id not in self._patterns or self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
-            raise MemorySystemError(f"unknown or inactive memory_id: {memory_id}")
+        if memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        if self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
+            raise MemorySystemError(f"inactive memory_id: {memory_id}")
         lifecycle_metadata = self._metadata[memory_id].get("_engram_lifecycle")
         new_metadata = self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata)
         if metadata is not None and lifecycle_metadata is not None:
