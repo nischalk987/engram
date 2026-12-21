@@ -939,9 +939,11 @@ class MemorySystem:
         return TemporalResolution("not_found", None, (), instant)
 
     def get_temporal_history(self, memory_id: int) -> tuple[StoredMemory, ...]:
-        """Return every retained version in a logical fact family, including inactive ones."""
-        return tuple(self._snapshot(mid, self._patterns[mid])
-                     for mid in self._temporal_related_ids(memory_id))
+        """Return retained versions and their temporal provenance."""
+        return tuple(
+            self._snapshot(mid, self._patterns[mid])
+            for mid in self._temporal_related_ids(memory_id)
+        )
 
     def supersede(
         self,
@@ -966,19 +968,20 @@ class MemorySystem:
             raise MemorySystemError("reason must be a non-empty string")
         recorded = self._temporal_timestamp(self._clock() if recorded_at is None else recorded_at, "recorded_at", allow_none=False)
         old_start, old_end = self._temporal_interval(memory_id)
+        if old_end is not None:
+            raise MemorySystemError("predecessor already has a valid_until boundary")
         start = self._temporal_timestamp(recorded if valid_from is None else valid_from, "valid_from", allow_none=False)
         end = self._temporal_timestamp(valid_until, "valid_until")
         if start <= old_start:
             raise MemorySystemError("new version must start after its predecessor")
         if end is not None and end <= start:
             raise MemorySystemError("valid_until must be later than valid_from")
-        if old_end is not None:
-            raise MemorySystemError("predecessor already has a valid_until boundary")
-
         normalized = normalize_text(text)
         pattern = self._encode_text(normalized)
         new_metadata = dict(self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata))
-        new_metadata.pop("_engram_lifecycle", None)
+        lifecycle_metadata = self._metadata[memory_id].get("_engram_lifecycle")
+        if lifecycle_metadata is not None:
+            new_metadata["_engram_lifecycle"] = json.loads(json.dumps(lifecycle_metadata))
         new_metadata.pop("_engram_temporal", None)
         new_metadata["_engram_temporal"] = {
             "recorded_at": recorded, "valid_from": start, "valid_until": end,
