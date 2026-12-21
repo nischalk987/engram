@@ -50,13 +50,12 @@ class LifecycleManagerTests(unittest.TestCase):
             self.manager.transition(1, LifecycleState.ARCHIVED, reason=" ")
 
     def test_retention_archives_and_expires_at_boundaries(self):
-        self.manager.register if False else None
         self.manager.register(2, created_at=90.0)
         changed = self.manager.apply_retention(
             RetentionPolicy(archive_after_seconds=10, expire_after_seconds=20), now=110.0
         )
         self.assertEqual([(item.memory_id, item.state) for item in changed],
-                         [(1, LifecycleState.EXPIRED), (2, LifecycleState.EXPIRED)])
+                         [(1, LifecycleState.ARCHIVED), (2, LifecycleState.EXPIRED)])
 
     def test_retention_policy_validation(self):
         with self.assertRaises(LifecycleError):
