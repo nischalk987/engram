@@ -993,8 +993,6 @@ class MemorySystem:
             raise MemorySystemError("reason must be a non-empty string")
         recorded = self._temporal_timestamp(self._clock() if recorded_at is None else recorded_at, "recorded_at", allow_none=False)
         old_start, old_end = self._temporal_interval(memory_id)
-        if old_end is not None:
-            raise MemorySystemError("predecessor already has a valid_until boundary")
         start = self._temporal_timestamp(recorded if valid_from is None else valid_from, "valid_from", allow_none=False)
         end = self._temporal_timestamp(valid_until, "valid_until")
         if start <= old_start:
