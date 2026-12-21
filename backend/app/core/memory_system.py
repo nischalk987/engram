@@ -726,8 +726,6 @@ class MemorySystem:
             expired_by_time = self._is_expired(memory_id, current_time)
             if state not in normalized_states or state in {"deleted", "expired"} or expired_by_time:
                 continue
-            if state == LifecycleState.ACTIVE.value and not self._is_current_temporal_version(memory_id, current_time):
-                continue
             created = self._created_at.get(memory_id)
             if created_after is not None and (created is None or created < float(created_after)):
                 continue
