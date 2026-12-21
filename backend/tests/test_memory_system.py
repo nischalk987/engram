@@ -168,6 +168,143 @@ class MemorySystemTests(unittest.TestCase):
             self.assertEqual(restored.list_relationships(), ())
             restored.close()
 
+class TemporalMemoryVersionTests(unittest.TestCase):
+    def test_supersede_preserves_previous_version_and_provenance(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: now[0])
+        original = system.store("The release date is June.")
+        now[0] = 200.0
+        revised = system.supersede(
+            original.memory_id, "The release date is July.",
+            valid_from=150.0, recorded_at=200.0, reason="confirmed by release owner",
+        )
+        self.assertNotEqual(original.memory_id, revised.memory_id)
+        self.assertEqual(system.get_memory(original.memory_id).text, "The release date is June.")
+        history = system.get_temporal_history(original.memory_id)
+        self.assertEqual([item.memory_id for item in history], [original.memory_id, revised.memory_id])
+        self.assertEqual([item.text for item in history],
+                         ["The release date is June.", "The release date is July."])
+        old_payload = system._temporal_payload(original.memory_id)
+        self.assertEqual(old_payload["valid_until"], 150.0)
+        self.assertEqual(old_payload["provenance"]["source_memory_id"], original.memory_id)
+        self.assertEqual(system.list_relationships()[-1].relationship_type, "supersedes")
+
+    def test_as_of_resolution_selects_correct_version_at_boundaries(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: now[0])
+        first = system.store("status: draft")
+        now[0] = 200.0
+        second = system.supersede(first.memory_id, "status: approved", valid_from=150.0)
+        before = system.resolve_temporal_fact(first.memory_id, as_of=149.999)
+        at_boundary = system.resolve_temporal_fact(first.memory_id, as_of=150.0)
+        self.assertEqual(before.status, "resolved")
+        self.assertEqual(before.selected.memory_id, first.memory_id)
+        self.assertEqual(at_boundary.status, "resolved")
+        self.assertEqual(at_boundary.selected.memory_id, second.memory_id)
+
+    def test_overlapping_temporal_versions_are_reported_as_ambiguous(self):
+        now = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: now[0])
+        first = system.store("value one")
+        now[0] = 200.0
+        second = system.store("value two", metadata={
+            "_engram_temporal": {"valid_from": 150.0, "valid_until": 250.0, "recorded_at": 200.0}
+        })
+        system.create_relationship(first.memory_id, second.memory_id, "supersedes")
+        result = system.resolve_temporal_fact(first.memory_id, as_of=175.0)
+        self.assertEqual(result.status, "ambiguous")
+        self.assertIsNone(result.selected)
+        self.assertEqual([item.memory_id for item in result.candidates],
+                         [first.memory_id, second.memory_id])
+
+    def test_temporal_supersede_rejects_non_monotonic_or_invalid_intervals(self):
+        system = MemorySystem(vector_size=16, clock=lambda: 100.0)
+        original = system.store("original")
+        with self.assertRaisesRegex(MemorySystemError, "later than its predecessor"):
+            system.supersede(original.memory_id, "earlier", valid_from=100.0)
+        with self.assertRaisesRegex(MemorySystemError, "valid_until"):
+            system.supersede(original.memory_id, "bad interval", valid_from=101.0, valid_until=101.0)
+
+    def test_temporal_versions_survive_sqlite_restart(self):
+        import tempfile
+        from pathlib import Path
+        clock = [100.0]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "temporal.sqlite3"
+            system = MemorySystem(vector_size=16, database_path=path, clock=lambda: clock[0])
+            first = system.store("owner is Alice")
+            clock[0] = 200.0
+            second = system.supersede(first.memory_id, "owner is Bob", valid_from=150.0)
+            system.close()
+            restored = MemorySystem(vector_size=16, database_path=path, clock=lambda: clock[0])
+            result = restored.resolve_temporal_fact(first.memory_id, as_of=175.0)
+            self.assertEqual(result.selected.memory_id, second.memory_id)
+            self.assertEqual([item.text for item in restored.get_temporal_history(second.memory_id)],
+                             ["owner is Alice", "owner is Bob"])
+            restored.close()
+
+    def test_forgetting_a_version_removes_temporal_relationship(self):
+        system = MemorySystem(vector_size=16, clock=lambda: 100.0)
+        first = system.store("version one")
+        second = system.supersede(first.memory_id, "version two", valid_from=101.0)
+        system.forget(first.memory_id)
+        self.assertEqual(system.list_relationships(), ())
+        history = system.get_temporal_history(second.memory_id)
+        self.assertEqual([item.memory_id for item in history], [second.memory_id])
+
+    def test_multiple_temporal_supersedes_preserve_full_chain(self):
+        clock = [100.0]
+        system = MemorySystem(vector_size=16, clock=lambda: clock[0])
+        first = system.store("status: draft")
+        clock[0] = 200.0
+        second = system.supersede(first.memory_id, "status: review", valid_from=150.0)
+        clock[0] = 300.0
+        third = system.supersede(second.memory_id, "status: approved", valid_from=250.0)
+        self.assertEqual([item.memory_id for item in system.get_temporal_history(first.memory_id)],
+                         [first.memory_id, second.memory_id, third.memory_id])
+        self.assertEqual(system.resolve_temporal_fact(first.memory_id, as_of=175.0).selected.memory_id, second.memory_id)
+        self.assertEqual(system.resolve_temporal_fact(first.memory_id, as_of=275.0).selected.memory_id, third.memory_id)
+        with self.assertRaisesRegex(MemorySystemError, "latest version"):
+            system.supersede(first.memory_id, "branch should fail", valid_from=350.0)
+
+    def test_superseding_preserves_explicit_predecessor_end(self):
+        clock = [100.0]
+        system = MemorySystem(vector_size=16, clock=lambda: clock[0])
+        first = system.store("contract status", valid_from=100.0, valid_until=200.0)
+        clock[0] = 300.0
+        with self.assertRaisesRegex(MemorySystemError, "valid_until boundary"):
+            system.supersede(first.memory_id, "renewed contract", valid_from=250.0)
+        self.assertEqual(system._temporal_payload(first.memory_id)["valid_until"], 200.0)
+
+    def test_default_list_and_associative_recall_exclude_old_version(self):
+        clock = [100.0]
+        system = MemorySystem(vector_size=32, clock=lambda: clock[0])
+        old = system.store("The current project owner is Alice.")
+        clock[0] = 200.0
+        new = system.supersede(old.memory_id, "The current project owner is Bob.", valid_from=150.0)
+        listed = system.list_memories()
+        self.assertEqual([item.memory_id for item in listed], [new.memory_id])
+        system.retrieve(system._patterns[old.memory_id])
+        self.assertEqual(system.memory_count, 1)
+        self.assertEqual(system.list_memories()[0].memory_id, new.memory_id)
+        self.assertEqual(set(system._forgetting._memories), {new.memory_id})
+
+    def test_initial_temporal_metadata_is_persisted_with_utc_string(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "temporal-initial.sqlite3"
+            system = MemorySystem(vector_size=16, database_path=db, clock=lambda: 100.0)
+            item = system.store("valid fact", valid_from="1970-01-01T00:01:40Z",
+                               valid_until="1970-01-01T00:03:20Z", recorded_at=101.0)
+            system.close()
+            restored = MemorySystem(vector_size=16, database_path=db, clock=lambda: 110.0)
+            data = restored._temporal_payload(item.memory_id)
+            self.assertEqual(data["valid_from"], 100.0)
+            self.assertEqual(data["valid_until"], 200.0)
+            self.assertEqual(data["recorded_at"], 101.0)
+            restored.close()
+
 if __name__ == "__main__":
     unittest.main()
 

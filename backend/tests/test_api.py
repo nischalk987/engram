@@ -615,5 +615,68 @@ class MemoryApiTests(unittest.TestCase):
                 create_app(database_path=self.database, vector_size=32, api_key=self.api_key)
 
 
+
+    def test_temporal_supersede_and_as_of_resolve_endpoints(self):
+        original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
+        valid_from = original["created_at"] + 10.0
+        recorded_at = valid_from + 2.0
+        revised = self.client.post(
+            f"/memories/{original['memory_id']}/supersede",
+            json={"text": "The policy is approved", "valid_from": valid_from,
+                  "recorded_at": recorded_at, "reason": "signed approval"},
+        )
+        self.assertEqual(revised.status_code, 201, revised.text)
+        before = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": valid_from - 0.001})
+        boundary = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": valid_from})
+        self.assertEqual(before.status_code, 200, before.text)
+        self.assertEqual(boundary.status_code, 200, boundary.text)
+        self.assertEqual(before.json()["selected"]["memory_id"], original["memory_id"])
+        self.assertEqual(boundary.json()["selected"]["memory_id"], revised.json()["memory_id"])
+        history = self.client.get(f"/memories/{revised.json()['memory_id']}/versions")
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual([item["memory_id"] for item in history.json()["items"]],
+                         [original["memory_id"], revised.json()["memory_id"]])
+
+    def test_temporal_api_supports_multiple_successive_versions(self):
+        first = self.client.post("/memories", json={"text": "membership: pending"}).json()
+        second_start = first["created_at"] + 10.0
+        second = self.client.post(
+            f"/memories/{first['memory_id']}/supersede",
+            json={"text": "membership: active", "valid_from": second_start},
+        )
+        self.assertEqual(second.status_code, 201, second.text)
+        third_start = second.json()["created_at"] + 10.0
+        third = self.client.post(
+            f"/memories/{second.json()['memory_id']}/supersede",
+            json={"text": "membership: expired", "valid_from": third_start},
+        )
+        self.assertEqual(third.status_code, 201, third.text)
+        history = self.client.get(f"/memories/{first['memory_id']}/versions")
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual([item["text"] for item in history.json()["items"]],
+                         ["membership: pending", "membership: active", "membership: expired"])
+        at_second = self.client.post(f"/memories/{first['memory_id']}/resolve",
+                                     json={"as_of": second_start})
+        at_third = self.client.post(f"/memories/{first['memory_id']}/resolve",
+                                    json={"as_of": third_start})
+        self.assertEqual(at_second.json()["selected"]["memory_id"], second.json()["memory_id"])
+        self.assertEqual(at_third.json()["selected"]["memory_id"], third.json()["memory_id"])
+
+    def test_temporal_supersede_endpoint_validates_bounds_and_reason(self):
+        original = self.client.post("/memories", json={"text": "temporal validation"}).json()
+        invalid = self.client.post(f"/memories/{original['memory_id']}/supersede",
+                                   json={"text": "bad", "valid_from": original["created_at"]})
+        self.assertEqual(invalid.status_code, 400)
+        blank = self.client.post(f"/memories/{original['memory_id']}/supersede",
+                                 json={"text": "bad", "valid_from": original["created_at"] + 1.0, "reason": "  "})
+        self.assertEqual(blank.status_code, 422)
+
+    def test_temporal_routes_require_authentication(self):
+        unauthenticated = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key
+        ))
+        with unauthenticated:
+            self.assertEqual(unauthenticated.post("/memories/1/resolve", json={}).status_code, 401)
+
 if __name__ == "__main__":
     unittest.main()
