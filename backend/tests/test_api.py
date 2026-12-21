@@ -618,14 +618,16 @@ class MemoryApiTests(unittest.TestCase):
 
     def test_temporal_supersede_and_as_of_resolve_endpoints(self):
         original = self.client.post("/memories", json={"text": "The policy is draft"}).json()
+        valid_from = original["created_at"] + 10.0
+        recorded_at = valid_from + 2.0
         revised = self.client.post(
             f"/memories/{original['memory_id']}/supersede",
-            json={"text": "The policy is approved", "valid_from": 200.0,
-                  "recorded_at": 250.0, "reason": "signed approval"},
+            json={"text": "The policy is approved", "valid_from": valid_from,
+                  "recorded_at": recorded_at, "reason": "signed approval"},
         )
         self.assertEqual(revised.status_code, 201, revised.text)
-        before = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 199.999})
-        boundary = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": 200.0})
+        before = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": valid_from - 0.001})
+        boundary = self.client.post(f"/memories/{original['memory_id']}/resolve", json={"as_of": valid_from})
         self.assertEqual(before.status_code, 200, before.text)
         self.assertEqual(boundary.status_code, 200, boundary.text)
         self.assertEqual(before.json()["selected"]["memory_id"], original["memory_id"])
@@ -638,10 +640,10 @@ class MemoryApiTests(unittest.TestCase):
     def test_temporal_supersede_endpoint_validates_bounds_and_reason(self):
         original = self.client.post("/memories", json={"text": "temporal validation"}).json()
         invalid = self.client.post(f"/memories/{original['memory_id']}/supersede",
-                                   json={"text": "bad", "valid_from": 100.0})
+                                   json={"text": "bad", "valid_from": original["created_at"]})
         self.assertEqual(invalid.status_code, 400)
         blank = self.client.post(f"/memories/{original['memory_id']}/supersede",
-                                 json={"text": "bad", "valid_from": 101.0, "reason": "  "})
+                                 json={"text": "bad", "valid_from": original["created_at"] + 1.0, "reason": "  "})
         self.assertEqual(blank.status_code, 422)
 
     def test_temporal_routes_require_authentication(self):
