@@ -251,7 +251,6 @@ class TemporalMemoryVersionTests(unittest.TestCase):
         with self.assertRaises(MemorySystemError):
             system.get_temporal_history(second.memory_id)
 
-
 if __name__ == "__main__":
     unittest.main()
 
