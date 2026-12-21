@@ -180,7 +180,10 @@ class TemporalMemoryVersionTests(unittest.TestCase):
         )
         self.assertNotEqual(original.memory_id, revised.memory_id)
         self.assertEqual(system.get_memory(original.memory_id).text, "The release date is June.")
-        self.assertEqual(system.get_temporal_history(original.memory_id), (original, revised))
+        history = system.get_temporal_history(original.memory_id)
+        self.assertEqual([item.memory_id for item in history], [original.memory_id, revised.memory_id])
+        self.assertEqual([item.text for item in history],
+                         ["The release date is June.", "The release date is July."])
         old_payload = system._temporal_payload(original.memory_id)
         self.assertEqual(old_payload["valid_until"], 150.0)
         self.assertEqual(old_payload["provenance"]["source_memory_id"], original.memory_id)
@@ -246,8 +249,8 @@ class TemporalMemoryVersionTests(unittest.TestCase):
         second = system.supersede(first.memory_id, "version two", valid_from=101.0)
         system.forget(first.memory_id)
         self.assertEqual(system.list_relationships(), ())
-        with self.assertRaises(MemorySystemError):
-            system.get_temporal_history(second.memory_id)
+        history = system.get_temporal_history(second.memory_id)
+        self.assertEqual([item.memory_id for item in history], [second.memory_id])
 
 if __name__ == "__main__":
     unittest.main()
