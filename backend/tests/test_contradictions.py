@@ -156,5 +156,25 @@ class ContradictionTests(unittest.TestCase):
             system.detect_contradictions(999)
 
 
+    def test_forgetting_lower_id_removes_candidate_without_dangling_record(self):
+        system = MemorySystem(vector_size=16, contradiction_comparator=self.comparator)
+        a, b = system.store("A"), system.store("B")
+        system.detect_contradictions(b.memory_id)
+        system.forget(a.memory_id)
+        self.assertEqual(system.list_contradictions(), ())
+        self.assertEqual(system.get_memory(b.memory_id).text, "B")
+
+    def test_unknown_memory_is_validated_without_comparator(self):
+        system = MemorySystem(vector_size=16)
+        with self.assertRaises(MemorySystemError):
+            system.detect_contradictions(1234)
+
+    def test_missing_validity_endpoints_are_open_ended(self):
+        system = MemorySystem(vector_size=16, contradiction_comparator=self.comparator)
+        a = system.store("A", metadata={"valid_from": "2020-01-01T00:00:00Z"})
+        system.store("B", metadata={"valid_until": "2010-01-01T00:00:00Z"})
+        self.assertEqual(system.detect_contradictions(a.memory_id), ())
+
+
 if __name__ == "__main__":
     unittest.main()
