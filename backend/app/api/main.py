@@ -42,6 +42,7 @@ def create_app(
     protect_health: bool | None = None,
     contradiction_comparator: ContradictionComparator | None = None,
     contradiction_threshold: float = 0.7,
+    max_request_bytes: int | None = None,
 ) -> FastAPI:
     configured_api_key = api_key if api_key is not None else os.getenv("ENGRAM_API_KEY")
     if configured_api_key is not None and not configured_api_key.strip():
@@ -51,6 +52,13 @@ def create_app(
         else os.getenv("ENGRAM_HEALTH_PUBLIC", "true").strip().lower() not in {"1", "true", "yes", "on"}
     )
     resolved_path = Path(database_path).expanduser() if database_path is not None else _default_database_path()
+    if max_request_bytes is None:
+        try:
+            max_request_bytes = int(os.getenv("ENGRAM_MAX_REQUEST_BYTES", str(1024 * 1024)))
+        except ValueError as exc:
+            raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer") from exc
+    if isinstance(max_request_bytes, bool) or not isinstance(max_request_bytes, int) or max_request_bytes <= 0:
+        raise ValueError("ENGRAM_MAX_REQUEST_BYTES must be a positive integer")
     try:
         if embedding_provider is None:
             provider_name = os.getenv("ENGRAM_EMBEDDING_PROVIDER", "hash")
@@ -116,6 +124,19 @@ def create_app(
     logger = configure_logging()
 
     @app.middleware("http")
+    async def enforce_request_size(request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                declared_length = int(content_length)
+            except ValueError:
+                return JSONResponse(status_code=400, content={"detail": "Invalid Content-Length header"})
+            if declared_length < 0 or declared_length > max_request_bytes:
+                return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+
+        return await call_next(request)
+
+    @app.middleware("http")
     async def observe_request(request: Request, call_next):
         request_id = request_id_or_new(request.headers.get("X-Request-ID"))
         request.state.request_id = request_id
@@ -149,20 +170,16 @@ def create_app(
                 "duration_ms": round(duration_ms, 3),
             }})
 
-    cors_origins_raw = os.getenv("ENGRAM_CORS_ORIGINS")
-    cors_origins = (
-        ["http://localhost:5173", "http://127.0.0.1:5173"]
-        if cors_origins_raw is None
-        else [origin.strip() for origin in cors_origins_raw.split(",") if origin.strip()]
+    configured_origins = os.getenv(
+        "ENGRAM_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
     )
-    if "*" in cors_origins:
-        raise ValueError("ENGRAM_CORS_ORIGINS must list explicit origins; wildcard is not allowed")
+    cors_origins = [origin.strip() for origin in configured_origins.split(",") if origin.strip()]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
 
     def get_memory_system(request: Request) -> MemorySystem:
