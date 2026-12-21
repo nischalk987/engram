@@ -1204,6 +1204,7 @@ class MemorySystem:
                dict(self._expires_at), dict(self._created_at), dict(self._last_accessed_at),
                dict(self._access_count), dict(self._relationships))
         old_relationship_next = self._next_relationship_id
+        old_metadata = {mid: json.loads(json.dumps(data)) for mid, data in self._metadata.items()}
         for mapping in (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
                         self._created_at, self._last_accessed_at, self._access_count):
             mapping.pop(memory_id)
@@ -1221,6 +1222,7 @@ class MemorySystem:
             (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
              self._created_at, self._last_accessed_at, self._access_count,
              self._relationships) = old
+            self._metadata = old_metadata
             self._next_relationship_id = old_relationship_next
             self._refresh_active_memories()
             raise
