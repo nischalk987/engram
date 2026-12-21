@@ -56,6 +56,8 @@ are not validated. Read [PRODUCTION.md](PRODUCTION.md) before deploying.
 - Relationship CRUD and traversal under `/memories/relationships`.
 - Contradiction detection/review and confidence/evidence endpoints under
   `/memories/{memory_id}` and `/memories/contradictions`.
+- Temporal versions: `POST /memories/{memory_id}/supersede`,
+  `POST /memories/{memory_id}/resolve`, and `GET /memories/{memory_id}/versions`.
 
 Request schemas reject unknown fields, constrain text/query lengths and
 pagination, and validate numeric bounds. Logs intentionally omit request
