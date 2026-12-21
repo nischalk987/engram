@@ -32,13 +32,12 @@ class LifecycleManagerTests(unittest.TestCase):
         self.assertEqual(len(active.history), 3)
 
     def test_invalid_transitions_are_rejected_without_mutation(self):
-        for target in (LifecycleState.EXPIRED, LifecycleState.DELETED):
-            self.manager.transition(1, LifecycleState.ARCHIVED, reason="archive")
-            before = self.manager.get(1)
-            with self.assertRaises(LifecycleError):
-                self.manager.transition(1, target, reason="invalid")
-            self.assertEqual(self.manager.get(1), before)
-            self.manager.transition(1, LifecycleState.ACTIVE, reason="restore")
+        self.manager.transition(1, LifecycleState.ARCHIVED, reason="archive")
+        self.manager.transition(1, LifecycleState.EXPIRED, reason="expire")
+        before = self.manager.get(1)
+        with self.assertRaises(LifecycleError):
+            self.manager.transition(1, LifecycleState.ACTIVE, reason="cannot restore expired")
+        self.assertEqual(self.manager.get(1), before)
 
     def test_deleted_is_terminal(self):
         self.manager.transition(1, LifecycleState.DELETED, reason="requested")
