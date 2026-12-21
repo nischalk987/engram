@@ -315,15 +315,8 @@ def create_app(
             ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at,
             importance=payload.importance, user_confidence=payload.user_confidence,
             system_confidence=payload.system_confidence, valid_from=payload.valid_from,
-            valid_until=payload.valid_until,
-        )        if payload.recorded_at is not None:
-            temporal = memory._temporal_payload(stored.memory_id)
-            temporal["recorded_at"] = memory._temporal_timestamp(
-                payload.recorded_at, "recorded_at", allow_none=False
-            )
-            temporal["provenance"] = {"source": "store", "recorded_at": temporal["recorded_at"]}
-            memory._metadata[stored.memory_id]["_engram_temporal"] = temporal
-            memory._persist()
+            valid_until=payload.valid_until, recorded_at=payload.recorded_at,
+        )
         return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
                               pattern=list(stored.pattern), metadata=stored.metadata or {},
                               tags=list(stored.tags), expires_at=stored.expires_at,
