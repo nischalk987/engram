@@ -360,6 +360,9 @@ def create_app(
             semantic_weight=payload.semantic_weight,
             associative_weight=payload.associative_weight,
             max_iterations=payload.max_iterations,
+            explain=payload.explain,
+            tag=payload.tag,
+            min_importance=payload.min_importance,
         )
         return HybridRetrieveMemoryResponse(
             items=[
@@ -369,6 +372,7 @@ def create_app(
                     "semantic_score": item.semantic_score,
                     "associative_score": item.associative_score,
                     "combined_score": item.combined_score,
+                    "explanation": item.explanation,
                 }
                 for item in results
             ],
