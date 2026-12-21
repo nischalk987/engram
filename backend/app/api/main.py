@@ -175,7 +175,9 @@ def create_app(
     )
     cors_origins = [origin.strip() for origin in configured_origins.split(",") if origin.strip()]
     if "*" in cors_origins:
-        raise ValueError("ENGRAM_CORS_ORIGINS must contain explicit origins; wildcard origins are not allowed")
+        raise ValueError(
+            "ENGRAM_CORS_ORIGINS must contain explicit origins; wildcard origins are not allowed"
+        )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
