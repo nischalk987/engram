@@ -12,6 +12,7 @@ from typing import Any, Callable
 from .encoding import EncodingError, normalize_text
 from .embedding import EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider
 from .forgetting import ForgettingEngine, ForgettingError
+from .lifecycle import LifecycleError, LifecycleEvent, LifecycleManager, LifecycleRecord, LifecycleState, RetentionPolicy
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
 from ..storage.sqlite_store import SQLiteMemoryStore, SQLiteStoreError
 
@@ -297,11 +298,122 @@ class MemorySystem:
         expiry = self._expires_at[memory_id]
         return expiry is not None and expiry <= (self._clock() if now is None else now)
 
+
+    def _lifecycle_payload(self, memory_id: int) -> dict[str, Any]:
+        payload = self._metadata[memory_id].get("_engram_lifecycle")
+        if payload is None:
+            state = LifecycleState.EXPIRED if self._is_expired(memory_id) else LifecycleState.ACTIVE
+            return {"state": state.value, "updated_at": self._created_at[memory_id],
+                    "reason": "expiration timestamp reached" if state == LifecycleState.EXPIRED else "created",
+                    "history": [{"state": state.value, "changed_at": self._created_at[memory_id],
+                                 "reason": "created"}]}
+        return payload
+
+    def _lifecycle_record(self, memory_id: int) -> LifecycleRecord:
+        payload = self._lifecycle_payload(memory_id)
+        manager = LifecycleManager(clock=self._clock)
+        history = tuple(
+            LifecycleEvent(LifecycleState(item["state"]), float(item["changed_at"]), str(item["reason"]))
+            for item in payload.get("history", [])
+        )
+        manager.register(
+            memory_id, created_at=self._created_at[memory_id],
+            last_accessed_at=self._last_accessed_at[memory_id],
+            expires_at=self._expires_at[memory_id], state=payload["state"],
+            updated_at=payload.get("updated_at", self._created_at[memory_id]),
+            reason=payload.get("reason", "restored"), history=history or None,
+        )
+        return manager.get(memory_id)
+
+    def get_lifecycle(self, memory_id: int) -> LifecycleRecord:
+        """Return lifecycle state and immutable audit history for a stored memory."""
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        return self._lifecycle_record(memory_id)
+
+    def transition_lifecycle(
+        self, memory_id: int, state: LifecycleState | str, *, reason: str
+    ) -> LifecycleRecord:
+        """Persist a validated lifecycle transition without destroying source memory data."""
+        current = self.get_lifecycle(memory_id)
+        manager = LifecycleManager(clock=self._clock)
+        manager.register(
+            memory_id, created_at=current.created_at, last_accessed_at=current.last_accessed_at,
+            expires_at=current.expires_at, state=current.state, updated_at=current.updated_at,
+            reason=current.reason, history=current.history,
+        )
+        try:
+            updated = manager.transition(memory_id, state, reason=reason)
+        except LifecycleError as exc:
+            raise MemorySystemError(str(exc)) from exc
+        old_metadata = dict(self._metadata[memory_id])
+        old_relationships = dict(self._relationships)
+        self._metadata[memory_id]["_engram_lifecycle"] = {
+            "state": updated.state.value, "updated_at": updated.updated_at,
+            "reason": updated.reason,
+            "history": [{"state": event.state.value, "changed_at": event.changed_at,
+                         "reason": event.reason} for event in updated.history],
+        }
+        if updated.state == LifecycleState.DELETED:
+            self._relationships = {
+                rid: edge for rid, edge in self._relationships.items()
+                if memory_id not in (edge.source_memory_id, edge.target_memory_id)
+            }
+        try:
+            self._refresh_active_memories()
+            self._persist()
+        except MemorySystemError:
+            self._metadata[memory_id] = old_metadata
+            self._relationships = old_relationships
+            self._refresh_active_memories()
+            raise
+        return updated
+
+    def apply_retention_policy(
+        self, policy: RetentionPolicy, *, now: float | None = None
+    ) -> tuple[LifecycleRecord, ...]:
+        """Apply age/expiration policy and atomically persist all resulting transitions."""
+        if not isinstance(policy, RetentionPolicy):
+            raise MemorySystemError("policy must be a RetentionPolicy")
+        previous = {mid: dict(metadata) for mid, metadata in self._metadata.items()}
+        manager = LifecycleManager(clock=self._clock)
+        for mid in sorted(self._patterns):
+            record = self._lifecycle_record(mid)
+            manager.register(
+                mid, created_at=record.created_at, last_accessed_at=record.last_accessed_at,
+                expires_at=record.expires_at, state=record.state, updated_at=record.updated_at,
+                reason=record.reason, history=record.history,
+            )
+        try:
+            changed = manager.apply_retention(policy, now=now)
+        except LifecycleError as exc:
+            raise MemorySystemError(str(exc)) from exc
+        if not changed:
+            return ()
+        for record in changed:
+            self._metadata[record.memory_id]["_engram_lifecycle"] = {
+                "state": record.state.value, "updated_at": record.updated_at,
+                "reason": record.reason,
+                "history": [{"state": event.state.value, "changed_at": event.changed_at,
+                             "reason": event.reason} for event in record.history],
+            }
+        try:
+            self._refresh_active_memories()
+            self._persist()
+        except MemorySystemError:
+            self._metadata = previous
+            self._refresh_active_memories()
+            raise
+        return changed
+
+    def _is_lifecycle_active(self, memory_id: int) -> bool:
+        return self._lifecycle_payload(memory_id).get("state", "active") == LifecycleState.ACTIVE.value
+
     def _refresh_active_memories(self) -> None:
         now = self._clock()
         replacement = ForgettingEngine(self.vector_size)
         for mid in sorted(self._patterns):
-            if not self._is_expired(mid, now):
+            if not self._is_expired(mid, now) and self._is_lifecycle_active(mid):
                 pattern = self._patterns[mid]
                 replacement._association.learn(pattern)
                 replacement._memories[mid] = pattern
@@ -336,7 +448,7 @@ class MemorySystem:
     def _snapshot(self, memory_id: int, pattern: tuple[int, ...]) -> StoredMemory:
         return StoredMemory(
             memory_id, self._texts[memory_id], pattern,
-            _normalize_metadata(self._metadata[memory_id]), self._tags[memory_id],
+            {key: value for key, value in _normalize_metadata(self._metadata[memory_id]).items() if key != "_engram_lifecycle"}, self._tags[memory_id],
             self._expires_at[memory_id], self._created_at[memory_id],
             self._last_accessed_at[memory_id], self._access_count[memory_id],
             self._importance[memory_id]
@@ -510,7 +622,7 @@ class MemorySystem:
 
         ranked: list[HybridRetrievalResult] = []
         for memory_id in sorted(self._patterns):
-            if self._is_expired(memory_id):
+            if self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
                 continue
             memory = self._snapshot(memory_id, self._patterns[memory_id])
             candidate_vector = self._embedding_vector(memory.text)
@@ -542,8 +654,8 @@ class MemorySystem:
         self._refresh_active_memories()
         if isinstance(memory_id, bool) or not isinstance(memory_id, int):
             raise MemorySystemError("memory_id must be an integer")
-        if memory_id not in self._patterns or self._is_expired(memory_id):
-            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        if memory_id not in self._patterns or self._is_expired(memory_id) or not self._is_lifecycle_active(memory_id):
+            raise MemorySystemError(f"unknown or inactive memory_id: {memory_id}")
         new_metadata = self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata)
         new_tags = self._tags[memory_id] if tags is None else _normalize_tags(tags)
         new_expiry = self._expires_at[memory_id] if preserve_expiration else _normalize_expiration(expires_at)
@@ -762,7 +874,7 @@ class MemorySystem:
                 raise MemorySystemError("tag must not be empty or whitespace-only")
             normalized_tag = tag.strip().casefold()
         records = tuple(self._snapshot(mid, self._patterns[mid])
-                        for mid in sorted(self._patterns) if not self._is_expired(mid))
+                        for mid in sorted(self._patterns) if not self._is_expired(mid) and self._is_lifecycle_active(mid))
         if normalized_tag is not None:
             records = tuple(item for item in records
                             if normalized_tag in {t.casefold() for t in item.tags})
