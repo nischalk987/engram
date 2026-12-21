@@ -486,11 +486,29 @@ class MemorySystem:
         importance: int | float = 0.5,
         user_confidence: int | float | None = None,
         system_confidence: int | float = 0.5,
+        valid_from: Any = None,
+        valid_until: Any = None,
+        recorded_at: Any = None,
     ) -> StoredMemory:
-        """Store text with optional expiration and a 0-to-1 importance score."""
+        """Store text with optional expiration, confidence, and temporal validity."""
         if ttl_seconds is not None and expires_at is not None:
             raise MemorySystemError("provide either ttl_seconds or expires_at, not both")
         normalized_metadata = _normalize_metadata(metadata)
+        if valid_from is not None or valid_until is not None or recorded_at is not None:
+            temporal_start = self._temporal_timestamp(
+                self._clock() if valid_from is None else valid_from, "valid_from", allow_none=False
+            )
+            temporal_end = self._temporal_timestamp(valid_until, "valid_until")
+            if temporal_end is not None and temporal_end <= temporal_start:
+                raise MemorySystemError("valid_until must be later than valid_from")
+            temporal_recorded = self._temporal_timestamp(
+                self._clock() if recorded_at is None else recorded_at, "recorded_at", allow_none=False
+            )
+            normalized_metadata["_engram_temporal"] = {
+                "valid_from": temporal_start, "valid_until": temporal_end,
+                "recorded_at": temporal_recorded,
+                "provenance": {"source": "store", "recorded_at": temporal_recorded},
+            }
         normalized_tags = _normalize_tags(tags)
         normalized_importance = _normalize_importance(importance)
         if user_confidence is not None or system_confidence != 0.5:
@@ -707,6 +725,8 @@ class MemorySystem:
             expired_by_time = self._is_expired(memory_id, current_time)
             if state not in normalized_states or state in {"deleted", "expired"} or expired_by_time:
                 continue
+            if state == LifecycleState.ACTIVE.value and not self._is_current_temporal_version(memory_id, current_time):
+                continue
             created = self._created_at.get(memory_id)
             if created_after is not None and (created is None or created < float(created_after)):
                 continue
@@ -894,11 +914,18 @@ class MemorySystem:
 
     def _temporal_interval(self, memory_id: int) -> tuple[float, float | None]:
         payload = self._temporal_payload(memory_id)
-        start = payload.get("valid_from")
-        end = payload.get("valid_until")
-        if start is None:
-            start = self._created_at[memory_id]
-        return float(start), None if end is None else float(end)
+        raw_start = payload.get("valid_from", self._created_at[memory_id])
+        raw_end = payload.get("valid_until")
+        start = self._temporal_timestamp(raw_start, "valid_from", allow_none=False)
+        end = self._temporal_timestamp(raw_end, "valid_until")
+        if end is not None and end <= start:
+            raise MemorySystemError(f"invalid temporal interval for memory {memory_id}")
+        return start, end
+
+    def _is_current_temporal_version(self, memory_id: int, now: float | None = None) -> bool:
+        instant = self._clock() if now is None else now
+        start, end = self._temporal_interval(memory_id)
+        return start <= instant and (end is None or instant < end)
 
     def _temporal_related_ids(self, memory_id: int) -> tuple[int, ...]:
         """Find every version in a fact family through the existing relationship graph."""
@@ -1503,8 +1530,12 @@ class MemorySystem:
             if not isinstance(tag, str) or not tag.strip():
                 raise MemorySystemError("tag must not be empty or whitespace-only")
             normalized_tag = tag.strip().casefold()
+        current_time = self._clock()
         records = tuple(self._snapshot(mid, self._patterns[mid])
-                        for mid in sorted(self._patterns) if not self._is_expired(mid) and self._is_lifecycle_active(mid))
+                        for mid in sorted(self._patterns)
+                        if not self._is_expired(mid, current_time)
+                        and self._is_lifecycle_active(mid)
+                        and self._is_current_temporal_version(mid, current_time))
         if normalized_tag is not None:
             records = tuple(item for item in records
                             if normalized_tag in {t.casefold() for t in item.tags})
