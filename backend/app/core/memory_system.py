@@ -475,10 +475,13 @@ class MemorySystem:
         normalized_importance = _normalize_importance(importance)
         if user_confidence is not None or system_confidence != 0.5:
             try:
+                existing_confidence = normalized_metadata.get("_engram_confidence", {})
+                if not isinstance(existing_confidence, Mapping):
+                    raise ConfidenceError("metadata _engram_confidence must be an object")
                 normalized_metadata["_engram_confidence"] = {
-                    "user_confidence": user_confidence,
+                    "user_confidence": user_confidence if user_confidence is not None else existing_confidence.get("user_confidence"),
                     "system_confidence": system_confidence,
-                    "evidence": [],
+                    "evidence": existing_confidence.get("evidence", []),
                 }
                 evaluate_confidence(1, normalized_metadata["_engram_confidence"])
             except ConfidenceError as exc:
@@ -726,7 +729,10 @@ class MemorySystem:
         """Append provenance-bearing evidence and deterministically refresh certainty."""
         if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
-        if source_memory_id is not None and source_memory_id not in self._patterns:
+        if source_memory_id is not None and (
+            isinstance(source_memory_id, bool) or not isinstance(source_memory_id, int)
+            or source_memory_id not in self._patterns
+        ):
             raise MemorySystemError(f"unknown memory_id: {source_memory_id}")
         confidence_policy = policy or ConfidencePolicy()
         previous = dict(self._metadata[memory_id])
