@@ -946,10 +946,30 @@ class MemorySystem:
             queue.extend(sorted(adjacency.get(current, set()) - found))
         return tuple(sorted(found))
 
+    def _validate_temporal_family(self, memory_id: int) -> None:
+        """Reject branching or cyclic supersedes chains so each fact has one deterministic tip."""
+        related = self._temporal_related_ids(memory_id)
+        parents: dict[int, int] = {}
+        children: dict[int, list[int]] = {}
+        for edge in self._relationships.values():
+            if edge.relationship_type != "supersedes" or edge.source_memory_id not in related:
+                continue
+            if edge.target_memory_id in parents:
+                raise MemorySystemError("temporal version chain contains multiple predecessors")
+            parents[edge.target_memory_id] = edge.source_memory_id
+            children.setdefault(edge.source_memory_id, []).append(edge.target_memory_id)
+        if len(parents) == len(related):
+            raise MemorySystemError("temporal version chain contains a cycle")
+        for source, targets in children.items():
+            if len(targets) > 1:
+                raise MemorySystemError(f"temporal version chain forks at memory {source}")
+        for mid in related:
+            self._temporal_interval(mid)
     def resolve_temporal_fact(self, memory_id: int, *, as_of: Any = None) -> TemporalResolution:
         """Resolve a logical fact at a UTC instant; overlapping matches are ambiguous."""
         if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        self._validate_temporal_family(memory_id)
         instant = self._temporal_timestamp(self._clock() if as_of is None else as_of, "as_of", allow_none=False)
         candidates = []
         for mid in self._temporal_related_ids(memory_id):
@@ -964,14 +984,14 @@ class MemorySystem:
         if candidates:
             return TemporalResolution("ambiguous", None, tuple(candidates), instant)
         return TemporalResolution("not_found", None, (), instant)
-
     def get_temporal_history(self, memory_id: int) -> tuple[StoredMemory, ...]:
-        """Return retained versions and their temporal provenance."""
+        """Return retained versions in chronological order, including lifecycle-inactive records."""
+        self._validate_temporal_family(memory_id)
+        related = self._temporal_related_ids(memory_id)
         return tuple(
             self._snapshot(mid, self._patterns[mid])
-            for mid in self._temporal_related_ids(memory_id)
+            for mid in sorted(related, key=lambda value: (self._temporal_interval(value)[0], value))
         )
-
     def supersede(
         self,
         memory_id: int,
