@@ -356,6 +356,23 @@ class MemoryConsolidationTests(unittest.TestCase):
         with self.assertRaisesRegex(MemorySystemError, "inactive source"):
             system.consolidate_memories([first.memory_id, second.memory_id], "merged")
 
+    def test_consolidation_rolls_back_all_changes_when_persistence_fails(self):
+        from unittest.mock import patch
+
+        system = MemorySystem(vector_size=16)
+        first = system.store("source one")
+        second = system.store("source two")
+        before_memories = system.list_memories()
+        before_relationships = system.list_relationships()
+        with patch.object(system, "_persist", side_effect=MemorySystemError("forced persistence failure")):
+            with self.assertRaisesRegex(MemorySystemError, "forced persistence failure"):
+                system.consolidate_memories([first.memory_id, second.memory_id], "merged")
+        self.assertEqual(system.list_memories(), before_memories)
+        self.assertEqual(system.list_relationships(), before_relationships)
+        self.assertEqual(system.memory_count, 2)
+        self.assertEqual(system.get_lifecycle(first.memory_id).state.value, "active")
+        self.assertEqual(system.get_lifecycle(second.memory_id).state.value, "active")
+
     def test_consolidation_archive_is_opt_in(self):
         system = MemorySystem(vector_size=16)
         first, second = system.store("one"), system.store("two")
