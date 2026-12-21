@@ -437,9 +437,7 @@ class MemorySystem:
         now = self._clock()
         replacement = ForgettingEngine(self.vector_size)
         for mid in sorted(self._patterns):
-            if (not self._is_expired(mid, now)
-                    and self._is_lifecycle_active(mid)
-                    and self._is_current_temporal_version(mid, now)):
+            if not self._is_expired(mid, now) and self._is_lifecycle_active(mid):
                 pattern = self._patterns[mid]
                 replacement._association.learn(pattern)
                 replacement._memories[mid] = pattern
@@ -1011,6 +1009,10 @@ class MemorySystem:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         if not self._is_lifecycle_active(memory_id) or self._is_expired(memory_id):
             raise MemorySystemError(f"inactive memory_id: {memory_id}")
+        children = [edge for edge in self._relationships.values()
+                    if edge.relationship_type == "supersedes" and edge.source_memory_id == memory_id]
+        if children:
+            raise MemorySystemError("only the latest version in a temporal chain can be superseded")
         if not isinstance(reason, str) or not reason.strip():
             raise MemorySystemError("reason must be a non-empty string")
         recorded = self._temporal_timestamp(self._clock() if recorded_at is None else recorded_at, "recorded_at", allow_none=False)
@@ -1019,10 +1021,12 @@ class MemorySystem:
         end = self._temporal_timestamp(valid_until, "valid_until")
         if start <= old_start:
             raise MemorySystemError("new version must start later than its predecessor")
-        if old_end is not None and start < old_end:
-            raise MemorySystemError("new version cannot start before the predecessor ends")
+        if old_end is not None:
+            raise MemorySystemError("predecessor already has a valid_until boundary")
         if end is not None and end <= start:
             raise MemorySystemError("valid_until must be later than valid_from")
+        if end is not None and end <= self._clock():
+            raise MemorySystemError("new version must be valid beyond the current time")
         normalized = normalize_text(text)
         pattern = self._encode_text(normalized)
         new_metadata = dict(self._metadata[memory_id] if metadata is None else _normalize_metadata(metadata))
