@@ -92,6 +92,27 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(response.json()["components"]["storage"], "degraded")
         self.assertEqual(response.json()["components"]["embedding_provider"], "ready")
 
+    def test_hybrid_retrieval_explanation_and_filters(self):
+        saved = self.client.post("/memories", json={
+            "text": "python backend", "tags": ["work"], "importance": 0.9,
+        }).json()
+        self.client.post("/memories", json={"text": "python frontend", "tags": ["home"], "importance": 0.2})
+        response = self.client.post("/memories/retrieve/hybrid", json={
+            "text": "python", "explain": True, "tag": "work", "min_importance": 0.8,
+        })
+        self.assertEqual(response.status_code, 200)
+        item = response.json()["items"][0]
+        self.assertEqual(item["memory_id"], saved["memory_id"])
+        self.assertAlmostEqual(item["explanation"]["score_contributions"]["total"], item["combined_score"])
+        self.assertEqual(item["explanation"]["filters"]["tag"], "work")
+        self.assertEqual(item["explanation"]["signals"]["importance"]["status"], "not_used")
+
+    def test_hybrid_retrieval_explanation_is_opt_in(self):
+        self.client.post("/memories", json={"text": "optional explanation"})
+        response = self.client.post("/memories/retrieve/hybrid", json={"text": "optional"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.json()["items"][0]["explanation"])
+
     def test_confidence_and_evidence_routes(self):
         created = self.client.post("/memories", json={
             "text": "api fact", "user_confidence": 0.8, "system_confidence": 0.6,
