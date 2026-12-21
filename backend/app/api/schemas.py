@@ -286,3 +286,19 @@ class MemoryConfidenceResponse(BaseModel):
     conflicting_count: int
     needs_review: bool
     evidence: list[dict[str, Any]]
+
+
+
+class DetectContradictionsResponse(BaseModel):
+    items: list[dict[str, Any]]
+    total: int
+
+
+class UpdateContradictionStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(pattern="^(unresolved|confirmed|resolved|dismissed)$")
+
+
+class ContradictionListResponse(BaseModel):
+    items: list[dict[str, Any]]
+    total: int
