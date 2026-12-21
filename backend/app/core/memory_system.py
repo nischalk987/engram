@@ -473,23 +473,16 @@ class MemorySystem:
         normalized_metadata = _normalize_metadata(metadata)
         normalized_tags = _normalize_tags(tags)
         normalized_importance = _normalize_importance(importance)
-        try:
-            if user_confidence is not None:
+        if user_confidence is not None or system_confidence != 0.5:
+            try:
                 normalized_metadata["_engram_confidence"] = {
                     "user_confidence": user_confidence,
                     "system_confidence": system_confidence,
                     "evidence": [],
                 }
                 evaluate_confidence(1, normalized_metadata["_engram_confidence"])
-            else:
-                normalized_metadata["_engram_confidence"] = {
-                    "user_confidence": None,
-                    "system_confidence": system_confidence,
-                    "evidence": [],
-                }
-                evaluate_confidence(1, normalized_metadata["_engram_confidence"])
-        except ConfidenceError as exc:
-            raise MemorySystemError(str(exc)) from exc
+            except ConfidenceError as exc:
+                raise MemorySystemError(str(exc)) from exc
         expiry = (_expiration_from_ttl(ttl_seconds, self._clock())
                   if ttl_seconds is not None else _normalize_expiration(expires_at))
         try:
@@ -737,6 +730,8 @@ class MemorySystem:
             raise MemorySystemError(f"unknown memory_id: {source_memory_id}")
         confidence_policy = policy or ConfidencePolicy()
         previous = dict(self._metadata[memory_id])
+        previous_relationships = dict(self._relationships)
+        previous_relationship_next = self._next_relationship_id
         payload = dict(previous.get("_engram_confidence", {}))
         payload.setdefault("user_confidence", None)
         payload.setdefault("system_confidence", 0.5)
@@ -759,6 +754,9 @@ class MemorySystem:
             self._persist()
         except Exception as exc:
             self._metadata[memory_id] = previous
+            self._relationships = previous_relationships
+            self._next_relationship_id = previous_relationship_next
+            self._refresh_active_memories()
             if isinstance(exc, MemorySystemError):
                 raise
             raise MemorySystemError(str(exc)) from exc
@@ -769,6 +767,7 @@ class MemorySystem:
         if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         payload = dict(self._metadata[memory_id].get("_engram_confidence", {}))
+        payload.setdefault("user_confidence", None)
         payload.setdefault("system_confidence", 0.5)
         payload.setdefault("evidence", [])
         payload["user_confidence"] = value
