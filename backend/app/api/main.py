@@ -309,33 +309,6 @@ def create_app(
         """Return process-local operational counters; never includes memory data."""
         return request.app.state.metrics.snapshot()
 
-    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"], dependencies=memory_auth)
-    def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
-        stored = memory.store(
-            payload.text, metadata=payload.metadata, tags=payload.tags,
-            ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at,
-            importance=payload.importance, user_confidence=payload.user_confidence,
-            system_confidence=payload.system_confidence, valid_from=payload.valid_from,
-            valid_until=payload.valid_until, recorded_at=payload.recorded_at,
-        )
-        return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
-                              pattern=list(stored.pattern), metadata=stored.metadata or {},
-                              tags=list(stored.tags), expires_at=stored.expires_at,
-                              created_at=stored.created_at, last_accessed_at=stored.last_accessed_at,
-                              access_count=stored.access_count, importance=stored.importance)
-
-    def temporal_version_item(memory: MemorySystem, item) -> TemporalVersionItem:
-        payload = memory._temporal_payload(item.memory_id)
-        return TemporalVersionItem(
-            memory_id=item.memory_id, text=item.text, metadata=item.metadata or {},
-            created_at=item.created_at,
-            valid_from=float(payload.get("valid_from", item.created_at)),
-            valid_until=payload.get("valid_until"),
-            recorded_at=payload.get("recorded_at"),
-            previous_version_id=payload.get("previous_version_id"),
-            reason=payload.get("reason"),
-        )
-
     @app.post("/memories/consolidate", response_model=ConsolidationResponse,
               status_code=201, tags=["consolidation"], dependencies=memory_auth)
     def consolidate_memories(
@@ -372,6 +345,32 @@ def create_app(
             replayed=replayed,
         )
 
+    @app.post("/memories", response_model=MemoryResponse, status_code=201, tags=["memories"], dependencies=memory_auth)
+    def store_memory(payload: StoreMemoryRequest, memory: MemorySystem = Depends(get_memory_system)) -> MemoryResponse:
+        stored = memory.store(
+            payload.text, metadata=payload.metadata, tags=payload.tags,
+            ttl_seconds=payload.ttl_seconds, expires_at=payload.expires_at,
+            importance=payload.importance, user_confidence=payload.user_confidence,
+            system_confidence=payload.system_confidence, valid_from=payload.valid_from,
+            valid_until=payload.valid_until, recorded_at=payload.recorded_at,
+        )
+        return MemoryResponse(memory_id=stored.memory_id, text=stored.text,
+                              pattern=list(stored.pattern), metadata=stored.metadata or {},
+                              tags=list(stored.tags), expires_at=stored.expires_at,
+                              created_at=stored.created_at, last_accessed_at=stored.last_accessed_at,
+                              access_count=stored.access_count, importance=stored.importance)
+
+    def temporal_version_item(memory: MemorySystem, item) -> TemporalVersionItem:
+        payload = memory._temporal_payload(item.memory_id)
+        return TemporalVersionItem(
+            memory_id=item.memory_id, text=item.text, metadata=item.metadata or {},
+            created_at=item.created_at,
+            valid_from=float(payload.get("valid_from", item.created_at)),
+            valid_until=payload.get("valid_until"),
+            recorded_at=payload.get("recorded_at"),
+            previous_version_id=payload.get("previous_version_id"),
+            reason=payload.get("reason"),
+        )
 
     @app.post("/memories/{memory_id}/supersede", response_model=MemoryResponse,
               status_code=201, tags=["memories"], dependencies=memory_auth)
