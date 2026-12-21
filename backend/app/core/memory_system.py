@@ -331,6 +331,10 @@ class MemorySystem:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         return self._lifecycle_record(memory_id)
 
+    def list_lifecycle(self) -> tuple[LifecycleRecord, ...]:
+        """List lifecycle records, including archived, expired, and deleted memories."""
+        return tuple(self._lifecycle_record(mid) for mid in sorted(self._patterns))
+
     def transition_lifecycle(
         self, memory_id: int, state: LifecycleState | str, *, reason: str
     ) -> LifecycleRecord:
