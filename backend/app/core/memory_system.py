@@ -437,15 +437,12 @@ class MemorySystem:
         now = self._clock()
         replacement = ForgettingEngine(self.vector_size)
         for mid in sorted(self._patterns):
-            if (not self._is_expired(mid, now)
-                    and self._is_lifecycle_active(mid)
-                    and self._is_current_temporal_version(mid, now)):
+            if not self._is_expired(mid, now) and self._is_lifecycle_active(mid):
                 pattern = self._patterns[mid]
                 replacement._association.learn(pattern)
                 replacement._memories[mid] = pattern
         replacement._next_memory_id = self._next_memory_id
         self._forgetting = replacement
-
     def _encode_text(self, text: str) -> tuple[int, ...]:
         """Encode through the configured provider and binarize for Hopfield storage."""
         try:
