@@ -1025,14 +1025,14 @@ class MemorySystem:
             dict(self._relationships), self._next_memory_id, self._next_relationship_id,
         )
         previous_payload = self._temporal_payload(memory_id)
-        previous_payload.update({
-            "valid_from": old_start, "valid_until": start,
+        self._metadata[memory_id]["_engram_temporal"] = {
+            **previous_payload, "valid_from": old_start, "valid_until": start,
             "recorded_at": previous_payload.get("recorded_at", self._created_at[memory_id]),
             "provenance": previous_payload.get("provenance", {
                 "source_memory_id": memory_id, "recorded_at": self._created_at[memory_id]
             }),
-        })
-        self._metadata[memory_id]["_engram_temporal"] = previous_payload
+        }
+
         self._patterns[new_id] = pattern
         self._texts[new_id] = normalized
         self._metadata[new_id] = new_metadata
