@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .confidence import ConfidenceError, ConfidencePolicy, MemoryConfidence, evaluate_confidence, normalize_evidence
+from .contradictions import ContradictionComparator, normalize_assessment
 from .encoding import EncodingError, normalize_text
 from .embedding import EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider
 from .forgetting import ForgettingEngine, ForgettingError
@@ -138,6 +139,8 @@ class MemorySystem:
         self, *, vector_size: int | None = None, database_path: str | Path | None = None,
         clock: Callable[[], float] | None = None,
         embedding_provider: EmbeddingProvider | None = None,
+        contradiction_comparator: ContradictionComparator | None = None,
+        contradiction_threshold: float = 0.7,
     ) -> None:
         if embedding_provider is None:
             resolved_size = 256 if vector_size is None else vector_size
@@ -157,6 +160,10 @@ class MemorySystem:
                 )
         vector_size = provider_size
         self._embedding_provider = embedding_provider
+        if not 0.0 <= contradiction_threshold <= 1.0:
+            raise MemorySystemError("contradiction_threshold must be between 0 and 1")
+        self._contradiction_comparator = contradiction_comparator
+        self._contradiction_threshold = float(contradiction_threshold)
         self._clock = clock or time.time
         self._store: SQLiteMemoryStore | None = None
         try:
@@ -857,6 +864,90 @@ class MemorySystem:
         policy_data = payload.get("confidence_policy", {})
         policy = ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy()
         return self.get_confidence(memory_id, policy=policy)
+
+    def detect_contradictions(self, memory_id: int) -> tuple[dict[str, Any], ...]:
+        """Compare a memory with active memories using an injected semantic comparator."""
+        if self._contradiction_comparator is None:
+            return ()
+        self._refresh_active_memories()
+        if isinstance(memory_id, bool) or not isinstance(memory_id, int) or memory_id not in self._patterns:
+            raise MemorySystemError(f"unknown memory_id: {memory_id}")
+        current = self._snapshot(memory_id, self._patterns[memory_id])
+        records = list(self._metadata[memory_id].get("_engram_contradictions", []))
+        known = {(min(item["memory_a_id"], item["memory_b_id"]), max(item["memory_a_id"], item["memory_b_id"])) for item in records}
+        created = []
+        for other_id in sorted(self._patterns):
+            if other_id == memory_id or self._is_expired(other_id) or not self._is_lifecycle_active(other_id):
+                continue
+            pair = (min(memory_id, other_id), max(memory_id, other_id))
+            if pair in known:
+                continue
+            other = self._snapshot(other_id, self._patterns[other_id])
+            try:
+                assessment = normalize_assessment(self._contradiction_comparator(current, other))
+            except (TypeError, ValueError) as exc:
+                raise MemorySystemError(str(exc)) from exc
+            if assessment is None or assessment.score < self._contradiction_threshold:
+                continue
+            record = {
+                "conflict_id": f"{pair[0]}:{pair[1]}",
+                "memory_a_id": pair[0], "memory_b_id": pair[1],
+                "score": assessment.score, "evidence": assessment.evidence,
+                "details": dict(assessment.details or {}),
+                "detected_at": self._clock(), "status": "unresolved",
+            }
+            records.append(record)
+            created.append(record)
+            known.add(pair)
+        if created:
+            previous = self._metadata[memory_id].get("_engram_contradictions")
+            self._metadata[memory_id]["_engram_contradictions"] = records
+            try:
+                self._persist()
+            except MemorySystemError:
+                if previous is None:
+                    self._metadata[memory_id].pop("_engram_contradictions", None)
+                else:
+                    self._metadata[memory_id]["_engram_contradictions"] = previous
+                raise
+        return tuple(dict(item) for item in created)
+
+    def list_contradictions(self, *, status: str | None = None) -> tuple[dict[str, Any], ...]:
+        allowed = {"unresolved", "confirmed", "resolved", "dismissed"}
+        if status is not None and status not in allowed:
+            raise MemorySystemError("status must be one of: unresolved, confirmed, resolved, dismissed")
+        records = []
+        for metadata in self._metadata.values():
+            for item in metadata.get("_engram_contradictions", []):
+                if status is None or item.get("status") == status:
+                    records.append(dict(item))
+        return tuple(sorted(records, key=lambda item: (item["detected_at"], item["conflict_id"])))
+
+    def update_contradiction_status(self, conflict_id: str, status: str) -> dict[str, Any]:
+        allowed = {"unresolved", "confirmed", "resolved", "dismissed"}
+        if status not in allowed:
+            raise MemorySystemError("status must be one of: unresolved, confirmed, resolved, dismissed")
+        for owner_id in sorted(self._metadata):
+            records = self._metadata[owner_id].get("_engram_contradictions", [])
+            for index, item in enumerate(records):
+                if item.get("conflict_id") != conflict_id:
+                    continue
+                previous = [dict(record) for record in records]
+                updated = dict(item)
+                updated["status"] = status
+                updated["updated_at"] = self._clock()
+                records[index] = updated
+                try:
+                    if status == "confirmed":
+                        self.create_relationship(updated["memory_a_id"], updated["memory_b_id"], "contradicts")
+                    self._persist()
+                except Exception as exc:
+                    self._metadata[owner_id]["_engram_contradictions"] = previous
+                    if isinstance(exc, MemorySystemError):
+                        raise
+                    raise MemorySystemError(str(exc)) from exc
+                return dict(updated)
+        raise MemorySystemError(f"unknown conflict_id: {conflict_id}")
 
     def create_relationship(self, source_memory_id: int, target_memory_id: int,
                             relationship_type: str = "related_to") -> MemoryRelationship:
