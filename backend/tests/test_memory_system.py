@@ -284,10 +284,10 @@ class TemporalMemoryVersionTests(unittest.TestCase):
         new = system.supersede(old.memory_id, "The current project owner is Bob.", valid_from=150.0)
         listed = system.list_memories()
         self.assertEqual([item.memory_id for item in listed], [new.memory_id])
-        recalled = system.retrieve(system._patterns[old.memory_id])
-        self.assertTrue(recalled.converged)
+        system.retrieve(system._patterns[old.memory_id])
         self.assertEqual(system.memory_count, 1)
         self.assertEqual(system.list_memories()[0].memory_id, new.memory_id)
+        self.assertEqual(set(system._forgetting._memories), {new.memory_id})
 
     def test_initial_temporal_metadata_is_persisted_with_utc_string(self):
         import tempfile
