@@ -211,3 +211,56 @@ merging, deleting, and scheduling are separate workflows.
 ## Unified memory lifecycle
 
 See [Unified Memory Lifecycle](../docs/memory-lifecycle.md) for lifecycle states, transition rules, retention policies, persistence behavior, and Python API examples.
+
+
+## Contradiction detection and review
+
+Contradiction detection is opt-in through an injected comparator. The default
+configuration performs no semantic comparison: hash-based embeddings are not
+evidence that two memories conflict. A comparator receives two immutable
+`StoredMemory` snapshots and may return `ContradictionAssessment(score,
+evidence, details)`, a mapping with those fields, or `None`. The score is a
+candidate threshold, not confirmation. The default threshold is `0.7`.
+
+Validity bounds may be supplied in memory metadata as Unix timestamps or
+ISO-8601 strings using `valid_from` and `valid_until`. Disjoint, well-formed
+intervals are skipped. Missing or malformed bounds are treated conservatively
+as unknown, and a reversed interval is not used to suppress a candidate.
+
+Python usage:
+
+```python
+from app.core import ContradictionAssessment, MemorySystem
+
+def compare(left, right):
+    # Call your semantic/NLI model here; return evidence, not just similarity.
+    return ContradictionAssessment(
+        score=0.92,
+        evidence="The values for the same attribute are incompatible.",
+        details={"provider": "my-comparator"},
+    )
+
+with MemorySystem(database_path="data/engram.sqlite3",
+                  contradiction_comparator=compare) as memory:
+    candidate = memory.store("The project deadline is June.")
+    memory.store("The project deadline is July.")
+    new_candidates = memory.detect_contradictions(candidate.memory_id)
+    all_candidates = memory.list_contradictions(status="unresolved")
+    if all_candidates:
+        memory.update_contradiction_status(
+            all_candidates[0]["conflict_id"], "confirmed"
+        )
+```
+
+Authenticated HTTP endpoints:
+
+- `POST /memories/{memory_id}/contradictions/detect`: detect candidates for one active memory.
+- `GET /memories/contradictions?status=unresolved`: inspect candidates and evidence.
+- `PATCH /memories/contradictions/{conflict_id}`: set `unresolved`, `confirmed`, `resolved`, or `dismissed`.
+
+Candidate records retain both source IDs, evidence, comparator details, score,
+detection time, and review status. Confirming a candidate creates the existing
+typed `contradicts` relationship; resolving or dismissing it does not delete
+either source memory. Physically forgetting either source removes its candidate
+record and relationship edges. Operational logs must never contain memory text,
+comparator evidence, or metadata.
