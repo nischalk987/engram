@@ -717,8 +717,10 @@ class MemorySystem:
             raise MemorySystemError(f"unknown memory_id: {memory_id}")
         payload = self._metadata[memory_id].get("_engram_confidence", {})
         try:
-            return evaluate_confidence(memory_id, payload, policy or ConfidencePolicy())
-        except ConfidenceError as exc:
+            policy_data = payload.get("confidence_policy", {})
+            selected_policy = policy or (ConfidencePolicy(**policy_data) if policy_data else ConfidencePolicy())
+            return evaluate_confidence(memory_id, payload, selected_policy)
+        except (ConfidenceError, TypeError) as exc:
             raise MemorySystemError(str(exc)) from exc
 
     def add_evidence(
