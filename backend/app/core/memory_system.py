@@ -373,7 +373,9 @@ class MemorySystem:
                             "decided_at": now, "updated_at": now})
             history = list(updated.get("decision_history", []))
             history.append({"reviewer": reviewer.strip(), "decision": decision,
-                            "decided_at": now, "expected_fingerprint": expected_fingerprint})
+                            "decided_at": now, "expected_fingerprint": expected_fingerprint,
+                            "confirm_conflicts": confirm_conflicts,
+                            "confirm_destructive": confirm_destructive})
             updated["decision_history"] = history
             if decision == "reject":
                 updated["status"] = "rejected"
@@ -388,8 +390,16 @@ class MemorySystem:
                     raise MemorySystemError("conflict-bearing proposals require confirm_conflicts=true")
                 if lifecycle == "archive" and not confirm_destructive:
                     raise MemorySystemError("archival requires confirm_destructive=true")
+                approval_metadata = dict(current["metadata"])
+                approval_metadata["_engram_review"] = {
+                    "review_id": review_id, "reviewer": reviewer.strip(),
+                    "decided_at": now, "decision": "approve",
+                    "source_fingerprint": expected_fingerprint,
+                    "confirm_conflicts": confirm_conflicts,
+                    "confirm_destructive": confirm_destructive,
+                }
                 result, replayed = self.consolidate_memories(
-                    current["source_memory_ids"], text, metadata=current["metadata"],
+                    current["source_memory_ids"], text, metadata=approval_metadata,
                     tags=current["tags"], importance=current["importance"],
                     source_lifecycle=lifecycle, idempotency_key="review:" + review_id,
                     allow_conflicts=bool(current["conflicts"] and confirm_conflicts),
