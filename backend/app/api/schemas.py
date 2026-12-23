@@ -122,7 +122,7 @@ class SupersedeMemoryRequest(BaseModel):
 
 class ConsolidateMemoriesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_memory_ids: list[StrictInt] = Field(min_length=2, max_length=100)
+    source_memory_ids: list[int] = Field(min_length=2, max_length=100)
     text: str = Field(min_length=1, max_length=100_000)
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] | None = None
@@ -164,7 +164,7 @@ class ConsolidationResponse(BaseModel):
 
 class CreateConsolidationReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_memory_ids: list[int] = Field(min_length=2, max_length=100)
+    source_memory_ids: list[StrictInt] = Field(min_length=2, max_length=100)
     proposed_text: str = Field(min_length=1, max_length=100_000)
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] | None = None
