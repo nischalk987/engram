@@ -633,6 +633,7 @@ class MemorySystem:
         try:
             self._refresh_active_memories()
             self._persist()
+            self.knowledge_graph.forget_memory(memory_id)
         except MemorySystemError:
             self._metadata = previous
             self._refresh_active_memories()

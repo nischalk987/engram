@@ -48,7 +48,7 @@ class KnowledgeGraphTests(unittest.TestCase):
         graph.create_relationship(self.project["entity_id"], self.place["entity_id"], "located_in")
         graph.create_relationship(self.place["entity_id"], self.person["entity_id"], "related_to")
         graph.link_memory(self.memory.memory_id, self.place["entity_id"])
-        first = graph.traverse(self.person["entity_id"], max_depth=5, limit=20)
+        first = graph.traverse(self.person["entity_id"], max_depth=5, limit=20, as_of=1800000000)
         second = graph.traverse(self.person["entity_id"], max_depth=5, limit=20)
         self.assertEqual(first, second)
         self.assertEqual(len({item["entity"]["entity_id"] for item in first["entities"]}), 2)
@@ -69,7 +69,7 @@ class KnowledgeGraphTests(unittest.TestCase):
 
     def test_merge_preserves_provenance_and_removes_self_edges(self):
         graph = self.system.knowledge_graph
-        other = graph.create_entity("Engram", "project")
+        other = graph.create_entity("ENGRAM v2", "project")
         graph.link_memory(self.memory.memory_id, self.project["entity_id"],
                           provenance={"source": "first"})
         graph.link_memory(self.memory.memory_id, other["entity_id"],
