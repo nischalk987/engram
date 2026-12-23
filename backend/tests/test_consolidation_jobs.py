@@ -92,18 +92,11 @@ class ConsolidationJobTests(unittest.TestCase):
     def test_builder_failure_does_not_stop_other_candidates(self):
         self.system.store("gamma memory")
         self.system.store("delta memory")
-        # Use explicit discovery snapshots so this test isolates worker
-        # candidate processing from MemorySystem's active-memory filtering.
-        memories = (
-            SimpleNamespace(memory_id=1, text="alpha memory", created_at=100.0, expires_at=None, importance=0.5, metadata={}),
-            SimpleNamespace(memory_id=2, text="beta memory", created_at=100.0, expires_at=None, importance=0.5, metadata={}),
-            SimpleNamespace(memory_id=3, text="gamma memory", created_at=100.0, expires_at=None, importance=0.5, metadata={}),
-            SimpleNamespace(memory_id=4, text="delta memory", created_at=100.0, expires_at=None, importance=0.5, metadata={}),
-        )
-        self.system.list_memories = lambda: memories
         similarity = TableSimilarity({
             ("alpha memory", "beta memory"): 0.99,
-            ("gamma memory", "delta memory"): 0.99,
+            # TableSimilarity canonicalizes keys with sorted(), so keep this
+            # pair in lexical order (delta before gamma).
+            ("delta memory", "gamma memory"): 0.99,
         })
         calls = {"count": 0}
 
