@@ -594,7 +594,6 @@ class MemorySystem:
         try:
             self._refresh_active_memories()
             self._persist()
-            self.knowledge_graph.forget_memory(memory_id)
         except MemorySystemError:
             self._metadata[memory_id] = old_metadata
             self._relationships = old_relationships
@@ -633,7 +632,6 @@ class MemorySystem:
         try:
             self._refresh_active_memories()
             self._persist()
-            self.knowledge_graph.forget_memory(memory_id)
         except MemorySystemError:
             self._metadata = previous
             self._refresh_active_memories()
@@ -1946,6 +1944,7 @@ class MemorySystem:
         try:
             self._refresh_active_memories()
             self._persist()
+            self.knowledge_graph.forget_memory(memory_id)
         except MemorySystemError:
             (self._patterns, self._texts, self._metadata, self._tags, self._expires_at,
              self._created_at, self._last_accessed_at, self._access_count,

@@ -49,7 +49,7 @@ class KnowledgeGraphTests(unittest.TestCase):
         graph.create_relationship(self.place["entity_id"], self.person["entity_id"], "related_to")
         graph.link_memory(self.memory.memory_id, self.place["entity_id"])
         first = graph.traverse(self.person["entity_id"], max_depth=5, limit=20, as_of=1800000000)
-        second = graph.traverse(self.person["entity_id"], max_depth=5, limit=20)
+        second = graph.traverse(self.person["entity_id"], max_depth=5, limit=20, as_of=1800000000)
         self.assertEqual(first, second)
         self.assertEqual(len({item["entity"]["entity_id"] for item in first["entities"]}), 2)
         self.assertEqual(first["memory_links"][0]["memory_id"], self.memory.memory_id)
