@@ -179,7 +179,10 @@ def evaluate_consolidation(
         isinstance(provided_ids, (list, tuple))
         and all(isinstance(item, int) and not isinstance(item, bool) for item in provided_ids)
     )
-    provenance_complete = valid_ids and sorted(provided_ids) == expected
+    provenance_complete = (
+        valid_ids and sorted(provided_ids) == expected
+        and sorted(provided_ids) == sorted(source_ids)
+    )
     traceability = (
         len(set(provided_ids).intersection(expected)) / len(expected)
         if valid_ids else 0.0
