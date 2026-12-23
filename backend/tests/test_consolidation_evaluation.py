@@ -64,7 +64,7 @@ class ConsolidationEvaluationTests(unittest.TestCase):
 
     def test_unresolved_contradiction_fails_quality_gate(self):
         result = evaluate_consolidation(
-            self.sources, {"text": "all facts"},
+            self.sources, {"text": "all facts", "source_memory_ids": [1, 2]},
             required_facts=["all facts"], expected_source_ids=[1, 2],
             contradictions_detected=2, contradictions_resolved=1,
             # Include source provenance explicitly for this case.
