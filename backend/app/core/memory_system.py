@@ -1080,6 +1080,7 @@ class MemorySystem:
             raise MemorySystemError(
                 "consolidation quality gate rejected: " + ",".join(quality.failed_checks)
             )
+        normalized_metadata["_engram_quality_evaluation"] = quality.to_dict()
         normalized_tags = _normalize_tags(tags) if tags is not None else None
         importance_value = None if importance is None else _normalize_importance(importance)
         fingerprint = json.dumps(
