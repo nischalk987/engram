@@ -199,9 +199,11 @@ class ConsolidationJobWorker:
             "candidates_processed_total": 0, "memories_created_total": 0,
             "memories_affected_total": 0, "failures_total": 0,
             "rollbacks_total": 0, "duration_seconds_total": 0.0,
+            "audit_sink_errors_total": 0,
         }
         self._last_run: ConsolidationJobRun | None = None
         self._event_cache: list[dict[str, Any]] = []
+        self._decision_events: set[tuple[str, str]] = set()
 
     @property
     def history(self) -> tuple[ConsolidationJobRun, ...]:
@@ -233,9 +235,12 @@ class ConsolidationJobWorker:
     def set_dry_run(self, enabled: bool, *, reason: str = "operator") -> dict[str, Any]:
         if not isinstance(enabled, bool):
             raise ConsolidationJobError("dry_run must be a boolean")
-        if self.is_running:
+        if not self._lock.acquire(blocking=False):
             raise ConsolidationJobAlreadyRunning("cannot change dry_run while a run is active")
-        self.config = dataclass_replace(self.config, dry_run=enabled)
+        try:
+            self.config = dataclass_replace(self.config, dry_run=enabled)
+        finally:
+            self._lock.release()
         self._audit("dry_run_changed", timestamp=float(self._clock()),
                     dry_run=enabled, reason_code="operator")
         return {"dry_run": enabled}
@@ -257,11 +262,16 @@ class ConsolidationJobWorker:
         }
         if event_type not in allowed:
             raise ConsolidationJobError("unsupported consolidation audit event")
-        with self._metrics_lock:
-            if event_type == "proposal_approved":
-                self._counters["candidates_approved_total"] += 1
-            elif event_type == "proposal_rejected":
-                self._counters["candidates_rejected_total"] += 1
+        if event_type in {"proposal_approved", "proposal_rejected"}:
+            review_id = fields.get("review_id")
+            decision_key = (event_type, str(review_id))
+            if review_id is not None:
+                with self._metrics_lock:
+                    if decision_key in self._decision_events:
+                        return
+                    self._decision_events.add(decision_key)
+                    counter = "candidates_approved_total" if event_type == "proposal_approved" else "candidates_rejected_total"
+                    self._counters[counter] += 1
         self._audit(event_type, timestamp=float(self._clock()), **fields)
 
     def _audit(self, event_type: str, **fields: Any) -> None:
@@ -274,9 +284,15 @@ class ConsolidationJobWorker:
         }
         event = {"schema_version": "1.0", "event_type": event_type}
         event.update({key: value for key, value in fields.items() if key in allowed_fields})
-        self._audit_sink.append(event)
         self._event_cache.append(json.loads(json.dumps(event)))
         del self._event_cache[:-1000]
+        try:
+            self._audit_sink.append(event)
+        except Exception:
+            # Telemetry failure must never strand the worker lock or interrupt a
+            # memory transaction. The failure remains visible in the metrics API.
+            with self._metrics_lock:
+                self._counters["audit_sink_errors_total"] += 1
 
     @property
     def audit_events(self) -> tuple[dict[str, Any], ...]:
