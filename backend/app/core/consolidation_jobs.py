@@ -388,11 +388,15 @@ class ConsolidationJobWorker:
                         text = proposal.get("text")
                         if not isinstance(text, str) or not text.strip():
                             raise ConsolidationJobError("builder result must include non-empty text")
+                        # The memory service performs the final authoritative
+                        # check immediately before its transactional write. This
+                        # preflight gives the worker an early rejection and shares
+                        # exactly the same source/fact contract.
                         evaluation = evaluate_consolidation(
                             sources,
-                            {"text": text, "metadata": proposal.get("metadata"),
-                             "tags": proposal.get("tags"),
-                             "source_memory_ids": list(candidate.source_memory_ids)},
+                            {"text": text, "metadata": {"_engram_consolidation": {
+                                "source_memory_ids": list(candidate.source_memory_ids)}},
+                             "tags": proposal.get("tags")},
                             required_facts=proposal.get("required_facts"),
                             required_attributes=proposal.get("required_attributes"),
                             expected_source_ids=candidate.source_memory_ids,
