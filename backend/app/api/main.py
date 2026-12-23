@@ -17,6 +17,10 @@ from app.observability import OperationalMetrics, configure_logging, request_id_
 from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, MemorySystemError,
                       create_embedding_provider)
 from app.core.contradictions import ContradictionComparator
+from app.core.consolidation_jobs import (
+    ConsolidationAuditSink, ConsolidationBuilder, ConsolidationJobConfig,
+    ConsolidationJobWorker, SimilarityProvider,
+)
 
 from .schemas import (
     ConsolidateMemoriesRequest, ConsolidationResponse,
@@ -47,6 +51,10 @@ def create_app(
     contradiction_comparator: ContradictionComparator | None = None,
     contradiction_threshold: float = 0.7,
     max_request_bytes: int | None = None,
+    consolidation_similarity_provider: SimilarityProvider | None = None,
+    consolidation_builder: ConsolidationBuilder | None = None,
+    consolidation_job_config: ConsolidationJobConfig | None = None,
+    consolidation_audit_sink: ConsolidationAuditSink | None = None,
 ) -> FastAPI:
     configured_api_key = api_key if api_key is not None else os.getenv("ENGRAM_API_KEY")
     if configured_api_key is not None and not configured_api_key.strip():
@@ -111,9 +119,20 @@ def create_app(
                               contradiction_comparator=contradiction_comparator,
                               contradiction_threshold=contradiction_threshold)
         app.state.memory_system = memory
+        worker = None
+        if consolidation_similarity_provider is not None:
+            worker = ConsolidationJobWorker(
+                memory, consolidation_similarity_provider,
+                config=consolidation_job_config, builder=consolidation_builder,
+                audit_sink=consolidation_audit_sink,
+            )
+            memory._consolidation_worker = worker
+        app.state.consolidation_worker = worker
         try:
             yield
         finally:
+            if worker is not None:
+                worker.shutdown()
             memory.close()
 
     app = FastAPI(
