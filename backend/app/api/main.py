@@ -28,6 +28,8 @@ from .schemas import (
     MemoryTraversalResponse, HybridRetrieveMemoryRequest, HybridRetrieveMemoryResponse,
     AddEvidenceRequest, SetConfidenceRequest, MemoryConfidenceResponse,
     DetectContradictionsResponse, ContradictionListResponse, UpdateContradictionStatusRequest,
+    CreateConsolidationReviewRequest, DecideConsolidationReviewRequest,
+    ConsolidationReviewListResponse,
 )
 
 
@@ -437,6 +439,71 @@ def create_app(
         memory: MemorySystem = Depends(get_memory_system),
     ) -> dict:
         return memory.update_contradiction_status(conflict_id, payload.status)
+
+
+    @app.post("/memories/consolidation-reviews", response_model=dict, status_code=201,
+              tags=["consolidation review"], dependencies=memory_auth)
+    def create_consolidation_review(
+        payload: CreateConsolidationReviewRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> dict:
+        try:
+            return memory.create_consolidation_review(
+                payload.source_memory_ids, payload.proposed_text,
+                metadata=payload.metadata, tags=payload.tags,
+                importance=payload.importance, source_lifecycle=payload.source_lifecycle,
+                reasons=payload.reasons, idempotency_key=payload.idempotency_key,
+            )
+        except MemorySystemError as exc:
+            message = str(exc)
+            code = status.HTTP_404_NOT_FOUND if message.startswith("unknown source memory ID:") else (
+                status.HTTP_409_CONFLICT if message.startswith(("inactive source memory ID:", "idempotency_key")) else status.HTTP_400_BAD_REQUEST
+            )
+            raise HTTPException(status_code=code, detail=message) from exc
+
+    @app.get("/memories/consolidation-reviews", response_model=ConsolidationReviewListResponse,
+             tags=["consolidation review"], dependencies=memory_auth)
+    def list_consolidation_reviews(
+        status_filter: str | None = Query(default=None, alias="status",
+            pattern="^(pending|approved|rejected)$"),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> ConsolidationReviewListResponse:
+        items = memory.list_consolidation_reviews(status=status_filter)
+        return ConsolidationReviewListResponse(items=list(items), total=len(items))
+
+    @app.get("/memories/consolidation-reviews/{review_id}", response_model=dict,
+             tags=["consolidation review"], dependencies=memory_auth)
+    def get_consolidation_review(
+        review_id: str, memory: MemorySystem = Depends(get_memory_system),
+    ) -> dict:
+        try:
+            return memory.get_consolidation_review(review_id)
+        except MemorySystemError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/memories/consolidation-reviews/{review_id}/decision", response_model=dict,
+              tags=["consolidation review"], dependencies=memory_auth)
+    def decide_consolidation_review(
+        review_id: str, payload: DecideConsolidationReviewRequest,
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> dict:
+        try:
+            return memory.decide_consolidation_review(
+                review_id, payload.decision, reviewer=payload.reviewer,
+                expected_fingerprint=payload.expected_fingerprint,
+                proposed_text=payload.proposed_text, source_lifecycle=payload.source_lifecycle,
+                confirm_conflicts=payload.confirm_conflicts,
+                confirm_destructive=payload.confirm_destructive,
+            )
+        except MemorySystemError as exc:
+            message = str(exc)
+            if message.startswith("unknown consolidation review:"):
+                code = status.HTTP_404_NOT_FOUND
+            elif message.startswith(("stale consolidation proposal:", "consolidation review has already", "consolidation conflict:", "inactive source memory IDs:")):
+                code = status.HTTP_409_CONFLICT
+            else:
+                code = status.HTTP_400_BAD_REQUEST
+            raise HTTPException(status_code=code, detail=message) from exc
 
     @app.get("/memories", response_model=MemoryListResponse, tags=["memories"], dependencies=memory_auth)
     def list_memories(
