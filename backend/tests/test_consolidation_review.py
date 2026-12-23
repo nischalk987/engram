@@ -94,8 +94,9 @@ class ConsolidationReviewApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
         self.assertEqual(result["approved_text"], "operator edited consolidated fact")
-        stored = self.client.get(f"/memories/{result['result_memory_id']}").json()
-        self.assertEqual(stored["text"], "operator edited consolidated fact")
+        stored = self.client.get("/memories").json()
+        merged = next(item for item in stored["items"] if item["memory_id"] == result["result_memory_id"])
+        self.assertEqual(merged["text"], "operator edited consolidated fact")
 
     def test_stale_source_proposal_is_rejected(self):
         review = self.create_review()
@@ -161,11 +162,11 @@ class ConsolidationReviewApiTests(unittest.TestCase):
         reopened = TestClient(create_app(
             database_path=self.database, vector_size=32, api_key=self.api_key,
         ))
-        with reopened:
-            response = reopened.get(f"/memories/consolidation-reviews/{review['review_id']}")
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["status"], "pending")
-            self.assertEqual(reopened.get("/memories").json()["total"], 2)
+        reopened.__enter__()
+        response = reopened.get(f"/memories/consolidation-reviews/{review['review_id']}")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "pending")
+        self.assertEqual(reopened.get("/memories").json()["total"], 2)
         self.client = reopened
 
 
