@@ -17,6 +17,7 @@ from app.observability import OperationalMetrics, configure_logging, request_id_
 from app.core import (EmbeddingProvider, EmbeddingProviderError, MemorySystem, MemorySystemError,
                       create_embedding_provider)
 from app.core.contradictions import ContradictionComparator
+from app.core.knowledge_graph import KnowledgeGraphError
 from app.core.consolidation_jobs import (
     ConsolidationAuditSink, ConsolidationBuilder, ConsolidationJobConfig,
     ConsolidationJobWorker, SimilarityProvider,
@@ -34,6 +35,8 @@ from .schemas import (
     DetectContradictionsResponse, ContradictionListResponse, UpdateContradictionStatusRequest,
     CreateConsolidationReviewRequest, DecideConsolidationReviewRequest,
     ConsolidationReviewListResponse, ConsolidationDryRunRequest, ConsolidationControlRequest,
+    CreateEntityRequest, EntityResponse, LinkMemoryEntityRequest,
+    CreateEntityRelationshipRequest, MergeEntitiesRequest, KnowledgeGraphTraversalResponse,
 )
 
 
@@ -787,6 +790,91 @@ def create_app(
                             memory: MemorySystem = Depends(get_memory_system)) -> DeleteRelationshipResponse:
         memory.delete_relationship(relationship_id)
         return DeleteRelationshipResponse(relationship_id=relationship_id, deleted=True)
+
+
+    @app.post("/knowledge-graph/entities", response_model=EntityResponse, status_code=201,
+              tags=["knowledge graph"], dependencies=memory_auth)
+    def create_graph_entity(payload: CreateEntityRequest,
+                            memory: MemorySystem = Depends(get_memory_system)) -> EntityResponse:
+        try:
+            return EntityResponse(**memory.knowledge_graph.create_entity(
+                payload.name, payload.entity_type, properties=payload.properties))
+        except KnowledgeGraphError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/knowledge-graph/entities", response_model=list[EntityResponse],
+             tags=["knowledge graph"], dependencies=memory_auth)
+    def list_graph_entities(
+        entity_type: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> list[EntityResponse]:
+        try:
+            return [EntityResponse(**item) for item in memory.knowledge_graph.list_entities(
+                entity_type=entity_type, limit=limit, offset=offset)]
+        except KnowledgeGraphError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/knowledge-graph/memory-links", status_code=201,
+              tags=["knowledge graph"], dependencies=memory_auth)
+    def link_graph_memory(payload: LinkMemoryEntityRequest,
+                          memory: MemorySystem = Depends(get_memory_system)) -> dict:
+        try:
+            return memory.knowledge_graph.link_memory(
+                payload.memory_id, payload.entity_id, payload.relationship_type,
+                provenance=payload.provenance, valid_from=payload.valid_from,
+                valid_until=payload.valid_until)
+        except KnowledgeGraphError as exc:
+            code = 404 if str(exc).startswith("unknown memory_id:") or str(exc).startswith("unknown entity_id:") else 400
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    @app.post("/knowledge-graph/relationships", status_code=201,
+              tags=["knowledge graph"], dependencies=memory_auth)
+    def create_graph_relationship(payload: CreateEntityRelationshipRequest,
+                                  memory: MemorySystem = Depends(get_memory_system)) -> dict:
+        try:
+            return memory.knowledge_graph.create_relationship(
+                payload.source_entity_id, payload.target_entity_id, payload.relationship_type,
+                metadata=payload.metadata, valid_from=payload.valid_from,
+                valid_until=payload.valid_until)
+        except KnowledgeGraphError as exc:
+            code = 404 if str(exc).startswith("unknown entity_id:") else 400
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    @app.get("/knowledge-graph/entities/{entity_id}/traverse",
+             response_model=KnowledgeGraphTraversalResponse,
+             tags=["knowledge graph"], dependencies=memory_auth)
+    def traverse_knowledge_graph(
+        entity_id: int,
+        max_depth: int = Query(default=2, ge=1, le=5),
+        limit: int = Query(default=100, ge=1, le=500),
+        include_memories: bool = Query(default=True),
+        as_of: float | None = Query(default=None),
+        memory: MemorySystem = Depends(get_memory_system),
+    ) -> KnowledgeGraphTraversalResponse:
+        try:
+            return KnowledgeGraphTraversalResponse(**memory.knowledge_graph.traverse(
+                entity_id, max_depth=max_depth, limit=limit,
+                include_memories=include_memories, as_of=as_of))
+        except KnowledgeGraphError as exc:
+            code = 404 if str(exc).startswith("unknown entity_id:") else 400
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    @app.post("/knowledge-graph/entities/merge", tags=["knowledge graph"],
+              dependencies=memory_auth)
+    def merge_graph_entities(payload: MergeEntitiesRequest,
+                             memory: MemorySystem = Depends(get_memory_system)) -> dict:
+        try:
+            return memory.knowledge_graph.merge_entities(
+                payload.source_entity_id, payload.target_entity_id)
+        except KnowledgeGraphError as exc:
+            code = 404 if str(exc).startswith("unknown entity_id:") else 400
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    @app.get("/knowledge-graph", tags=["knowledge graph"], dependencies=memory_auth)
+    def knowledge_graph_snapshot(memory: MemorySystem = Depends(get_memory_system)) -> dict:
+        return memory.knowledge_graph.graph_snapshot()
 
     @app.delete("/memories/{memory_id}", response_model=ForgetMemoryResponse, tags=["memories"], dependencies=memory_auth)
     def forget_memory(memory_id: int, memory: MemorySystem = Depends(get_memory_system)) -> ForgetMemoryResponse:

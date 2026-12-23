@@ -19,6 +19,7 @@ from .forgetting import ForgettingEngine, ForgettingError
 from .lifecycle import LifecycleError, LifecycleEvent, LifecycleManager, LifecycleRecord, LifecycleState, RetentionPolicy
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
 from ..storage.sqlite_store import SQLiteMemoryStore, SQLiteStoreError
+from .knowledge_graph import KnowledgeGraph, KnowledgeGraphError
 
 
 class MemorySystemError(ValueError):
@@ -217,6 +218,10 @@ class MemorySystem:
             self._restore_records(records, next_memory_id)
             self._restore_relationships(relationships)
             self._refresh_active_memories()
+            self.knowledge_graph = KnowledgeGraph(
+                self._store, lambda mid: mid in self._patterns,
+                lambda mid: self._metadata.get(mid, {}), self._clock,
+            )
             if self._store is not None and persisted_size is None:
                 self._persist()
         except (SQLiteStoreError, ForgettingError) as exc:
@@ -589,6 +594,7 @@ class MemorySystem:
         try:
             self._refresh_active_memories()
             self._persist()
+            self.knowledge_graph.forget_memory(memory_id)
         except MemorySystemError:
             self._metadata[memory_id] = old_metadata
             self._relationships = old_relationships

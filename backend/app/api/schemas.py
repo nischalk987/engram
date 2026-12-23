@@ -519,3 +519,55 @@ class ConsolidationControlRequest(BaseModel):
         if not value.strip():
             raise ValueError("reason must be non-empty")
         return value.strip()
+
+
+class CreateEntityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=300)
+    entity_type: str = Field(min_length=1, max_length=32)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class EntityResponse(BaseModel):
+    entity_id: int
+    name: str
+    entity_type: str
+    canonical_key: str
+    properties: dict[str, Any]
+    created_at: float
+    updated_at: float
+
+
+class LinkMemoryEntityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    memory_id: int = Field(gt=0, strict=True)
+    entity_id: int = Field(gt=0, strict=True)
+    relationship_type: str = Field(default="mentions", min_length=1, max_length=32)
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    valid_from: float | None = None
+    valid_until: float | None = None
+
+
+class CreateEntityRelationshipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_entity_id: int = Field(gt=0, strict=True)
+    target_entity_id: int = Field(gt=0, strict=True)
+    relationship_type: str = Field(min_length=1, max_length=32)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    valid_from: float | None = None
+    valid_until: float | None = None
+
+
+class MergeEntitiesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_entity_id: int = Field(gt=0, strict=True)
+    target_entity_id: int = Field(gt=0, strict=True)
+
+
+class KnowledgeGraphTraversalResponse(BaseModel):
+    start_entity_id: int
+    max_depth: int
+    as_of: float
+    entities: list[dict[str, Any]]
+    relationships: list[dict[str, Any]]
+    memory_links: list[dict[str, Any]]
