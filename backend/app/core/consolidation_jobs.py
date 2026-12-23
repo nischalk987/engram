@@ -256,6 +256,11 @@ class ConsolidationJobWorker:
         }
         if event_type not in allowed:
             raise ConsolidationJobError("unsupported consolidation audit event")
+        with self._metrics_lock:
+            if event_type == "proposal_approved":
+                self._counters["candidates_approved_total"] += 1
+            elif event_type == "proposal_rejected":
+                self._counters["candidates_rejected_total"] += 1
         self._audit(event_type, timestamp=float(self._clock()), **fields)
 
     def _audit(self, event_type: str, **fields: Any) -> None:
@@ -340,9 +345,13 @@ class ConsolidationJobWorker:
                     if self.builder is None:
                         failures.append({
                             "source_memory_ids": list(candidate.source_memory_ids),
-                            "error": "write mode requires an injected consolidation builder",
+                            "error": "ConsolidationJobError",
                         })
+                        self._audit("execution_failed", timestamp=float(self._clock()),
+                                    run_id=run_id, source_memory_ids=list(candidate.source_memory_ids),
+                                    error_type="ConsolidationJobError")
                         continue
+                    write_attempted = False
                     try:
                         sources = tuple(
                             self.memory_system.get_memory(mid)
@@ -358,6 +367,7 @@ class ConsolidationJobWorker:
                         idempotency_key = "consolidation-job:" + hashlib.sha256(
                             key_material.encode("utf-8")
                         ).hexdigest()
+                        write_attempted = True
                         _, replayed = self.memory_system.consolidate_memories(
                             candidate.source_memory_ids,
                             text,
@@ -375,13 +385,14 @@ class ConsolidationJobWorker:
                         failures.append({
                             "source_memory_ids": list(candidate.source_memory_ids),
                             "error": type(exc).__name__,
+                            "rollback_performed": write_attempted,
                         })
                         self._audit("execution_failed", timestamp=float(self._clock()),
                                     run_id=run_id, source_memory_ids=list(candidate.source_memory_ids),
                                     error_type=type(exc).__name__)
                         self._audit("rollback", timestamp=float(self._clock()),
                                     run_id=run_id, source_memory_ids=list(candidate.source_memory_ids),
-                                    rollback_performed=True)
+                                    rollback_performed=write_attempted)
                 if status == "cancelled":
                     break
             if status != "cancelled" and failures:
