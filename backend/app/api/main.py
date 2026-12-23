@@ -29,7 +29,7 @@ from .schemas import (
     AddEvidenceRequest, SetConfidenceRequest, MemoryConfidenceResponse,
     DetectContradictionsResponse, ContradictionListResponse, UpdateContradictionStatusRequest,
     CreateConsolidationReviewRequest, DecideConsolidationReviewRequest,
-    ConsolidationReviewListResponse,
+    ConsolidationReviewListResponse, ConsolidationDryRunRequest, ConsolidationControlRequest,
 )
 
 
@@ -441,6 +441,46 @@ def create_app(
         return memory.update_contradiction_status(conflict_id, payload.status)
 
 
+
+    def get_consolidation_worker(request: Request):
+        worker = getattr(request.app.state, "consolidation_worker", None)
+        if worker is None:
+            raise HTTPException(status_code=503, detail="consolidation worker is not configured")
+        return worker
+
+    @app.get("/consolidation/operations/metrics", tags=["consolidation operations"], dependencies=memory_auth)
+    def consolidation_operation_metrics(request: Request) -> dict:
+        worker = getattr(request.app.state, "consolidation_worker", None)
+        if worker is None:
+            return {"schema_version": "1.0", "configured": False}
+        return {"configured": True, **worker.metrics()}
+
+    @app.get("/consolidation/operations/audit", tags=["consolidation operations"], dependencies=memory_auth)
+    def consolidation_operation_audit(request: Request, limit: int = Query(default=100, ge=1, le=1000)) -> dict:
+        worker = getattr(request.app.state, "consolidation_worker", None)
+        if worker is None:
+            return {"schema_version": "1.0", "items": [], "total": 0}
+        events = list(worker.audit_events)[-limit:]
+        return {"schema_version": "1.0", "items": events, "total": len(events)}
+
+    @app.post("/consolidation/operations/pause", tags=["consolidation operations"], dependencies=memory_auth)
+    def pause_consolidation_worker(payload: ConsolidationControlRequest, request: Request) -> dict:
+        return get_consolidation_worker(request).pause(reason=payload.reason)
+
+    @app.post("/consolidation/operations/resume", tags=["consolidation operations"], dependencies=memory_auth)
+    def resume_consolidation_worker(payload: ConsolidationControlRequest, request: Request) -> dict:
+        return get_consolidation_worker(request).resume(reason=payload.reason)
+
+    @app.put("/consolidation/operations/dry-run", tags=["consolidation operations"], dependencies=memory_auth)
+    def set_consolidation_dry_run(payload: ConsolidationDryRunRequest, request: Request) -> dict:
+        worker = get_consolidation_worker(request)
+        try:
+            return worker.set_dry_run(payload.dry_run)
+        except Exception as exc:
+            if type(exc).__name__ == "ConsolidationJobAlreadyRunning":
+                raise HTTPException(status_code=409, detail="cannot change dry-run while a run is active") from exc
+            raise HTTPException(status_code=400, detail="invalid consolidation control request") from exc
+
     @app.post("/memories/consolidation-reviews", response_model=dict, status_code=201,
               tags=["consolidation review"], dependencies=memory_auth)
     def create_consolidation_review(
@@ -448,12 +488,17 @@ def create_app(
         memory: MemorySystem = Depends(get_memory_system),
     ) -> dict:
         try:
-            return memory.create_consolidation_review(
+            review = memory.create_consolidation_review(
                 payload.source_memory_ids, payload.proposed_text,
                 metadata=payload.metadata, tags=payload.tags,
                 importance=payload.importance, source_lifecycle=payload.source_lifecycle,
                 reasons=payload.reasons, idempotency_key=payload.idempotency_key,
             )
+            worker = getattr(memory, "_consolidation_worker", None)
+            if worker is not None:
+                worker.audit_event("proposal_created", review_id=review["review_id"],
+                                   source_memory_ids=review["source_memory_ids"])
+            return review
         except MemorySystemError as exc:
             message = str(exc)
             code = status.HTTP_404_NOT_FOUND if message.startswith("unknown source memory ID:") else (
@@ -488,13 +533,19 @@ def create_app(
         memory: MemorySystem = Depends(get_memory_system),
     ) -> dict:
         try:
-            return memory.decide_consolidation_review(
+            result = memory.decide_consolidation_review(
                 review_id, payload.decision, reviewer=payload.reviewer,
                 expected_fingerprint=payload.expected_fingerprint,
                 proposed_text=payload.proposed_text, source_lifecycle=payload.source_lifecycle,
                 confirm_conflicts=payload.confirm_conflicts,
                 confirm_destructive=payload.confirm_destructive,
             )
+            worker = getattr(memory, "_consolidation_worker", None)
+            if worker is not None and result.get("decision") in {"approve", "reject"}:
+                worker.audit_event("proposal_approved" if result["decision"] == "approve" else "proposal_rejected",
+                                   review_id=review_id,
+                                   source_memory_ids=result.get("source_memory_ids", []))
+            return result
         except MemorySystemError as exc:
             message = str(exc)
             if message.startswith("unknown consolidation review:"):
