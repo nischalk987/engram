@@ -1063,6 +1063,23 @@ class MemorySystem:
 
         normalized_metadata = _normalize_metadata(metadata)
         normalized_text = normalize_text(text)
+        from .consolidation_evaluation import evaluate_consolidation
+        try:
+            source_snapshots = tuple(self.get_memory(mid) for mid in ids)
+            quality = evaluate_consolidation(
+                source_snapshots,
+                {"text": normalized_text, "metadata": normalized_metadata,
+                 "source_memory_ids": ids},
+                required_facts=required_facts,
+                required_attributes=required_attributes,
+                expected_source_ids=ids,
+            )
+        except (ValueError, TypeError) as exc:
+            raise MemorySystemError(f"consolidation quality evaluation failed: {type(exc).__name__}") from exc
+        if not quality.passed:
+            raise MemorySystemError(
+                "consolidation quality gate rejected: " + ",".join(quality.failed_checks)
+            )
         normalized_tags = _normalize_tags(tags) if tags is not None else None
         importance_value = None if importance is None else _normalize_importance(importance)
         fingerprint = json.dumps(
@@ -1126,6 +1143,7 @@ class MemorySystem:
             merged_metadata = dict(normalized_metadata)
             merged_metadata["_engram_consolidation"] = {
                 "source_memory_ids": ids, "created_at": now,
+                "quality_evaluation": quality.to_dict(),
                 "idempotency_key": idempotency_key, "request_fingerprint": fingerprint,
                 "source_lifecycle": source_lifecycle,
                 "sources": [
