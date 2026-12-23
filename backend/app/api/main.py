@@ -482,6 +482,19 @@ def create_app(
         events = list(worker.audit_events)[-limit:]
         return {"schema_version": "1.0", "items": events, "total": len(events)}
 
+
+    @app.post("/consolidation/operations/run", tags=["consolidation operations"], dependencies=memory_auth)
+    def run_consolidation_worker(request: Request) -> dict:
+        worker = get_consolidation_worker(request)
+        try:
+            return worker.run_once().to_dict()
+        except Exception as exc:
+            if type(exc).__name__ == "ConsolidationJobAlreadyRunning":
+                raise HTTPException(status_code=409, detail="a consolidation run is already active") from exc
+            if type(exc).__name__ == "ConsolidationJobError":
+                raise HTTPException(status_code=409, detail="consolidation worker is paused or misconfigured") from exc
+            raise HTTPException(status_code=500, detail="consolidation run failed") from exc
+
     @app.post("/consolidation/operations/pause", tags=["consolidation operations"], dependencies=memory_auth)
     def pause_consolidation_worker(payload: ConsolidationControlRequest, request: Request) -> dict:
         return get_consolidation_worker(request).pause(reason=payload.reason)
