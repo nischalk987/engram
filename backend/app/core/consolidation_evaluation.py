@@ -186,10 +186,11 @@ def evaluate_consolidation(
     provenance_complete = (
         valid_ids and sorted(provided_ids) == expected
         and sorted(provided_ids) == sorted(source_ids)
+        and source_contract_matches
     )
     traceability = (
         len(set(provided_ids).intersection(expected)) / len(expected)
-        if valid_ids else 0.0
+        if valid_ids and expected else 0.0
     )
 
     pre_recall = _recall(pre_retrieval_hits, pre_retrieval_total, "pre")
