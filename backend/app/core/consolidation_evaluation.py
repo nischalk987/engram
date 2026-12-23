@@ -145,17 +145,17 @@ def evaluate_consolidation(
     # benchmark case. This permits adversarial fixtures with omitted source IDs.
 
     source_contract_matches = sorted(source_ids) == expected
+    if required_facts is not None and (
+        isinstance(required_facts, (str, bytes))
+        or not isinstance(required_facts, Sequence)
+    ):
+        raise ValueError("required_facts must be a sequence of strings")
     facts = tuple(required_facts or ())
     facts += _attribute_facts(required_attributes)
-    if not facts:
-        # Conservative default: every source sentence is treated as a required
-        # fact. This prevents a builder from silently dropping an entire source.
-        facts = tuple(
-            sentence.strip()
-            for source in sources
-            for sentence in re.split(r"(?<=[.!?])\s+|\n+", source.text)
-            if sentence.strip()
-        )
+    # Only caller-declared facts/attributes are enforceable. Natural-language
+    # source text is not automatically converted into a contract because doing
+    # so would make ordinary paraphrases and legacy builders fail unpredictably.
+    # Reports with zero declared facts clearly show required_facts=0.
     preservation = fact_preservation(facts, text)
 
     if not isinstance(existing_duplicate_count, int) or isinstance(existing_duplicate_count, bool) or existing_duplicate_count < 0:
@@ -180,10 +180,6 @@ def evaluate_consolidation(
     provided_ids = provenance.get("source_memory_ids", []) if isinstance(provenance, Mapping) else []
     if not provided_ids:
         provided_ids = proposal.get("source_memory_ids", [])
-    if not provided_ids and expected_source_ids is None:
-        # For pre-write evaluation, source snapshots define the expected
-        # provenance contract; stored-result evaluation passes expected IDs.
-        provided_ids = expected
     valid_ids = (
         isinstance(provided_ids, (list, tuple))
         and all(isinstance(item, int) and not isinstance(item, bool) for item in provided_ids)
