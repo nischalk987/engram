@@ -199,7 +199,7 @@ class ConsolidationJobWorker:
                         idempotency_key = "consolidation-job:" + hashlib.sha256(
                             key_material.encode("utf-8")
                         ).hexdigest()
-                        self.memory_system.consolidate_memories(
+                        _, replayed = self.memory_system.consolidate_memories(
                             candidate.source_memory_ids,
                             text,
                             metadata=proposal.get("metadata"),
@@ -208,7 +208,8 @@ class ConsolidationJobWorker:
                             source_lifecycle=proposal.get("source_lifecycle", "retain"),
                             idempotency_key=idempotency_key,
                         )
-                        created += 1
+                        if not replayed:
+                            created += 1
                     except Exception as exc:  # isolate one candidate from the rest of the run
                         failures.append({
                             "source_memory_ids": list(candidate.source_memory_ids),
