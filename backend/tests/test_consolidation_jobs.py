@@ -298,6 +298,32 @@ class ConsolidationJobTests(unittest.TestCase):
         self.assertIn("execution_failed", event_types)
         self.assertIn("rollback", event_types)
 
+
+    def test_decision_counters_deduplicate_review_retries(self):
+        worker = ConsolidationJobWorker(self.system, self.similarity, clock=lambda: 100.0)
+        worker.audit_event("proposal_approved", review_id="review-1", source_memory_ids=[1, 2])
+        worker.audit_event("proposal_approved", review_id="review-1", source_memory_ids=[1, 2])
+        worker.audit_event("proposal_rejected", review_id="review-2", source_memory_ids=[3, 4])
+        metrics = worker.metrics()
+        self.assertEqual(metrics["candidates_approved_total"], 1)
+        self.assertEqual(metrics["candidates_rejected_total"], 1)
+        self.assertEqual(len(worker.audit_events), 2)
+
+    def test_audit_sink_failure_does_not_break_run_or_leave_worker_locked(self):
+        class BrokenSink:
+            def append(self, event):
+                raise OSError("audit volume unavailable")
+
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            audit_sink=BrokenSink(), clock=lambda: 100.0,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.status, "succeeded")
+        self.assertFalse(worker.is_running)
+        self.assertGreater(worker.metrics()["audit_sink_errors_total"], 0)
+        self.assertEqual(worker.run_once().status, "succeeded")
+
     def test_scheduler_registration_uses_injected_cadence(self):
         scheduler = ManualScheduler()
         worker = ConsolidationJobWorker(
