@@ -306,6 +306,36 @@ class TemporalMemoryVersionTests(unittest.TestCase):
             restored.close()
 
 class MemoryConsolidationTests(unittest.TestCase):
+    def test_consolidation_rejects_proposal_that_loses_source_fact(self):
+        system = MemorySystem(vector_size=16)
+        first = system.store("Account tier: gold. Renewal date: 2027-03-15.")
+        second = system.store("Region: APAC. Support level: 24x7.")
+        before = (system.memory_count, system.list_relationships())
+        with self.assertRaisesRegex(MemorySystemError, "quality gate rejected"):
+            system.consolidate_memories(
+                [first.memory_id, second.memory_id],
+                "Account tier: gold. Region: APAC. Support level: 24x7.",
+            )
+        self.assertEqual((system.memory_count, system.list_relationships()), before)
+
+    def test_consolidation_quality_gate_accepts_all_facts_and_records_evaluation(self):
+        system = MemorySystem(vector_size=16)
+        first = system.store("Account tier: gold. Renewal date: 2027-03-15.")
+        second = system.store("Region: APAC. Support level: 24x7.")
+        result, replayed = system.consolidate_memories(
+            [first.memory_id, second.memory_id],
+            "Account tier: gold. Renewal date: 2027-03-15. Region: APAC. Support level: 24x7.",
+        )
+        self.assertFalse(replayed)
+        quality = result.metadata["_engram_quality_evaluation"]
+        self.assertTrue(quality["passed"])
+        self.assertEqual(quality["fact_preservation_rate"], 1.0)
+        self.assertEqual(
+            result.metadata["_engram_consolidation"]["quality_evaluation"]["failed_checks"],
+            [],
+        )
+
+
     def test_consolidation_persists_provenance_and_retains_sources(self):
         system = MemorySystem(vector_size=16)
         first = system.store("source one", tags=["alpha"])
