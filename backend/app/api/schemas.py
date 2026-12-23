@@ -161,6 +161,79 @@ class ConsolidationResponse(BaseModel):
     replayed: bool = False
 
 
+
+class CreateConsolidationReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_memory_ids: list[int] = Field(min_length=2, max_length=100)
+    proposed_text: str = Field(min_length=1, max_length=100_000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] | None = None
+    importance: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
+    source_lifecycle: str = Field(default="retain", pattern="^(retain|archive)$")
+    reasons: list[str] = Field(default_factory=list, max_length=20)
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("source_memory_ids")
+    @classmethod
+    def validate_unique_ids(cls, value):
+        if any(isinstance(item, bool) or item <= 0 for item in value):
+            raise ValueError("source_memory_ids must contain positive integers")
+        if len(value) != len(set(value)):
+            raise ValueError("source_memory_ids must not contain duplicates")
+        return value
+
+    @field_validator("proposed_text")
+    @classmethod
+    def validate_proposed_text(cls, value):
+        if not value.strip():
+            raise ValueError("proposed_text must not be empty or whitespace-only")
+        return value
+
+    @field_validator("tags")
+    @classmethod
+    def validate_review_tags(cls, value):
+        if value is not None and any(not isinstance(tag, str) or not tag.strip() for tag in value):
+            raise ValueError("tags must contain non-empty strings")
+        return value
+
+    @field_validator("reasons")
+    @classmethod
+    def validate_reasons(cls, value):
+        if any(not isinstance(reason, str) or not reason.strip() for reason in value):
+            raise ValueError("reasons must contain non-empty strings")
+        return [reason.strip() for reason in value]
+
+
+class DecideConsolidationReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(approve|reject)$")
+    reviewer: str = Field(min_length=1, max_length=200)
+    expected_fingerprint: str = Field(min_length=1, max_length=128)
+    proposed_text: str | None = Field(default=None, max_length=100_000)
+    source_lifecycle: str | None = Field(default=None, pattern="^(retain|archive)$")
+    confirm_conflicts: bool = False
+    confirm_destructive: bool = False
+
+    @field_validator("reviewer")
+    @classmethod
+    def validate_reviewer(cls, value):
+        if not value.strip():
+            raise ValueError("reviewer must not be empty or whitespace-only")
+        return value.strip()
+
+    @field_validator("proposed_text")
+    @classmethod
+    def validate_edited_text(cls, value):
+        if value is not None and not value.strip():
+            raise ValueError("proposed_text must not be empty or whitespace-only")
+        return value
+
+
+class ConsolidationReviewListResponse(BaseModel):
+    items: list[dict[str, Any]]
+    total: int
+
+
 class TemporalResolveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     as_of: float | str | None = None
