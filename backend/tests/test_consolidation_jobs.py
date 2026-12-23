@@ -113,8 +113,9 @@ class ConsolidationJobTests(unittest.TestCase):
             clock=lambda: 100.0,
         )
         result = worker.run_once()
-        self.assertEqual(result.status, "partial_failure")
-        self.assertEqual(result.processed_candidates, 2)
+        self.assertEqual(result.status, "partial_failure", result.failures)
+        self.assertEqual(result.discovered_candidates, 2, result.failures)
+        self.assertEqual(result.processed_candidates, 2, result.failures)
         self.assertEqual(result.created_memories, 1)
         self.assertEqual(len(result.failures), 1)
 
