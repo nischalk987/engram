@@ -128,14 +128,18 @@ def evaluate_consolidation(
         source_ids.append(memory_id)
     if len(set(source_ids)) != len(source_ids):
         raise ValueError("source memory IDs must be unique")
-    expected = sorted(source_ids if expected_source_ids is None else expected_source_ids)
+    expected_input = source_ids if expected_source_ids is None else list(expected_source_ids)
+    if isinstance(expected_input, (str, bytes)) or not isinstance(expected_input, Sequence):
+        raise ValueError("expected_source_ids must be a sequence")
+    expected = sorted(expected_input)
     if any(isinstance(item, bool) or not isinstance(item, int) or item <= 0 for item in expected):
         raise ValueError("expected_source_ids must contain positive integer IDs")
     if len(set(expected)) != len(expected):
         raise ValueError("expected_source_ids must be unique")
-    if sorted(source_ids) != expected:
-        raise ValueError("expected_source_ids must match the supplied source snapshots")
+    # A differing expected set is a measurable provenance failure, not a malformed
+    # benchmark case. This permits adversarial fixtures with omitted source IDs.
 
+    source_contract_matches = sorted(source_ids) == expected
     facts = tuple(required_facts or ())
     facts += _attribute_facts(required_attributes)
     if not facts:
@@ -195,7 +199,7 @@ def evaluate_consolidation(
     failed = []
     if not preservation.passed:
         failed.append("required_facts_lost")
-    if not provenance_complete:
+    if not provenance_complete or not source_contract_matches:
         failed.append("source_provenance_incomplete")
     if contradictions_detected > contradictions_resolved:
         failed.append("unresolved_contradictions")
