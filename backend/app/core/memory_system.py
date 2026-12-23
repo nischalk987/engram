@@ -1033,6 +1033,8 @@ class MemorySystem:
         source_lifecycle: str = "retain",
         idempotency_key: str | None = None,
         allow_conflicts: bool = False,
+        required_facts: Sequence[str] | None = None,
+        required_attributes: Mapping[str, Any] | None = None,
     ) -> tuple[StoredMemory, bool]:
         """Create a provenance-linked memory from explicit active sources.
 
@@ -1065,6 +1067,11 @@ class MemorySystem:
         normalized_text = normalize_text(text)
         from .consolidation_evaluation import evaluate_consolidation
         try:
+            # Preserve the legacy missing/inactive-source error contracts before
+            # evaluating proposed content.
+            missing_sources = [mid for mid in ids if mid not in self._patterns]
+            if missing_sources:
+                raise MemorySystemError(f"unknown source memory IDs: {missing_sources}")
             source_snapshots = tuple(self.get_memory(mid) for mid in ids)
             quality = evaluate_consolidation(
                 source_snapshots,
@@ -1074,6 +1081,8 @@ class MemorySystem:
                 required_attributes=required_attributes,
                 expected_source_ids=ids,
             )
+        except MemorySystemError:
+            raise
         except (ValueError, TypeError) as exc:
             raise MemorySystemError(f"consolidation quality evaluation failed: {type(exc).__name__}") from exc
         if not quality.passed:
