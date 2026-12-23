@@ -13,6 +13,7 @@ from .embedding import (EmbeddingProvider, EmbeddingProviderError, HashEmbedding
 from .evaluation import EvaluationEngine, EvaluationError, EvaluationResult
 from .forgetting import ForgettingEngine, ForgettingError
 from .lifecycle import (LifecycleError, LifecycleEvent, LifecycleManager, LifecycleRecord, LifecycleState, RetentionPolicy)
+from .knowledge_graph import KnowledgeGraph, KnowledgeGraphError
 from .memory_system import (HybridRetrievalResult, MemoryRelationship, MemoryRetrievalResult,
                             MemorySystem, MemorySystemError, StoredMemory, TemporalResolution)
 from .retrieval import RetrievalEngine, RetrievalError, RetrievalResult
@@ -33,6 +34,7 @@ __all__ = [
     "EvaluationEngine", "EvaluationError", "EvaluationResult",
     "ForgettingEngine", "ForgettingError",
     "LifecycleError", "LifecycleEvent", "LifecycleManager", "LifecycleRecord", "LifecycleState", "RetentionPolicy",
+    "KnowledgeGraph", "KnowledgeGraphError",
     "HybridRetrievalResult", "MemoryRelationship", "MemoryRetrievalResult", "MemorySystem", "MemorySystemError",
     "RetrievalEngine", "RetrievalError", "RetrievalResult", "StoredMemory", "TemporalResolution",
     "ImportResult", "MemoryTransferError", "export_memory_data", "export_memory_json", "import_memory_data",

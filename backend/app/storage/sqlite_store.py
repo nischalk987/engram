@@ -206,6 +206,41 @@ class SQLiteMemoryStore:
             except (sqlite3.Error, ValueError, TypeError) as exc:
                 raise SQLiteStoreError(f"could not save memory database: {exc}") from exc
 
+
+    def load_knowledge_graph(self) -> dict:
+        """Return the typed graph ledger stored alongside the memory ledger."""
+        with self._lock:
+            try:
+                row = self._connection.execute(
+                    "SELECT value FROM metadata WHERE key='typed_knowledge_graph'"
+                ).fetchone()
+                if row is None or not row[0]:
+                    return {"entities": [], "memory_links": [], "entity_relationships": [],
+                            "next_entity_id": 1, "next_memory_link_id": 1,
+                            "next_entity_relationship_id": 1}
+                value = json.loads(row[0])
+                if not isinstance(value, dict):
+                    raise SQLiteStoreError("typed knowledge graph must be an object")
+                return value
+            except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
+                raise SQLiteStoreError(f"could not load typed knowledge graph: {exc}") from exc
+
+    def save_knowledge_graph(self, graph: dict) -> None:
+        """Atomically persist a validated typed graph ledger."""
+        try:
+            encoded = json.dumps(graph, ensure_ascii=False, allow_nan=False, sort_keys=True)
+        except (TypeError, ValueError) as exc:
+            raise SQLiteStoreError("typed knowledge graph must contain finite JSON values") from exc
+        with self._lock:
+            try:
+                with self._connection:
+                    self._connection.execute(
+                        "INSERT INTO metadata(key,value) VALUES('typed_knowledge_graph',?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (encoded,)
+                    )
+            except sqlite3.Error as exc:
+                raise SQLiteStoreError(f"could not save typed knowledge graph: {exc}") from exc
+
     def close(self) -> None:
         with self._lock:
             if self._connection is not None:
