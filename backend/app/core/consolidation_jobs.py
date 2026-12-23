@@ -411,6 +411,8 @@ class ConsolidationJobWorker:
                             importance=proposal.get("importance"),
                             source_lifecycle=proposal.get("source_lifecycle", "retain"),
                             idempotency_key=idempotency_key,
+                            required_facts=proposal.get("required_facts"),
+                            required_attributes=proposal.get("required_attributes"),
                         )
                         if not replayed:
                             created += 1
