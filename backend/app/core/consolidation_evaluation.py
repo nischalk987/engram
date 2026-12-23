@@ -224,6 +224,78 @@ def _recall(hits: int | None, total: int | None, name: str) -> float | None:
     return hits / total
 
 
+
+def evaluate_stored_consolidation(
+    source_snapshots: Sequence[Any],
+    consolidated_memory: Any,
+    *,
+    required_facts: Sequence[str] | None = None,
+    required_attributes: Mapping[str, Any] | None = None,
+) -> ConsolidationQualityResult:
+    """Check a persisted consolidation against source IDs and snapshots."""
+    result_metadata = getattr(consolidated_memory, "metadata", None) or {}
+    if not isinstance(result_metadata, Mapping):
+        raise ValueError("consolidated memory metadata must be a mapping")
+    provenance = result_metadata.get("_engram_consolidation")
+    if not isinstance(provenance, Mapping):
+        declared_ids: list[int] = []
+        declared_sources: list[Mapping[str, Any]] = []
+    else:
+        declared_ids = provenance.get("source_memory_ids", [])
+        declared_sources = provenance.get("sources", [])
+    if not isinstance(declared_ids, (list, tuple)):
+        declared_ids = []
+    proposal = {
+        "text": getattr(consolidated_memory, "text", ""),
+        "source_memory_ids": declared_ids,
+        "metadata": {"_engram_consolidation": {"source_memory_ids": declared_ids}},
+    }
+    measured = evaluate_consolidation(
+        source_snapshots,
+        proposal,
+        required_facts=required_facts,
+        required_attributes=required_attributes,
+        expected_source_ids=[getattr(item, "memory_id", None) for item in source_snapshots],
+    )
+    expected = sorted(getattr(item, "memory_id", None) for item in source_snapshots)
+    stored_ids = sorted(declared_ids) if all(
+        isinstance(item, int) and not isinstance(item, bool) for item in declared_ids
+    ) else []
+    source_snapshot_ids = sorted(
+        item.get("memory_id") for item in declared_sources
+        if isinstance(item, Mapping) and isinstance(item.get("memory_id"), int)
+        and not isinstance(item.get("memory_id"), bool)
+    )
+    complete = (
+        stored_ids == expected
+        and source_snapshot_ids == expected
+        and len(declared_sources) == len(expected)
+    )
+    failed = list(measured.failed_checks)
+    if not complete and "source_provenance_incomplete" not in failed:
+        failed.append("source_provenance_incomplete")
+    return ConsolidationQualityResult(
+        schema_version=measured.schema_version,
+        passed=not failed,
+        duplicate_reduction=measured.duplicate_reduction,
+        fact_preservation_rate=measured.fact_preservation_rate,
+        required_facts=measured.required_facts,
+        preserved_facts=measured.preserved_facts,
+        missing_facts=measured.missing_facts,
+        contradictions_detected=measured.contradictions_detected,
+        contradictions_resolved=measured.contradictions_resolved,
+        provenance_complete=complete,
+        source_traceability_rate=(
+            len(set(stored_ids).intersection(expected)) / len(expected)
+            if expected else 0.0
+        ),
+        pre_retrieval_recall=measured.pre_retrieval_recall,
+        post_retrieval_recall=measured.post_retrieval_recall,
+        retrieval_recall_delta=measured.retrieval_recall_delta,
+        failed_checks=tuple(failed),
+    )
+
+
 def evaluate_dataset(
     dataset: Mapping[str, Any], *, seed: int = 1729,
     provider_name: str = "unspecified", provider_version: str = "unspecified",
