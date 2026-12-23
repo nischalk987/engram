@@ -761,7 +761,7 @@ class MemoryApiTests(unittest.TestCase):
             self.assertEqual(paused.status_code, 200, paused.text)
             self.assertTrue(paused.json()["paused"])
             self.assertEqual(client.get("/consolidation/operations/metrics").json()["paused"], True)
-            blocked = client.post("/consolidation/run", json={})
+            blocked = client.post("/consolidation/operations/run", json={})
             self.assertNotEqual(blocked.status_code, 200)
             resumed = client.post("/consolidation/operations/resume", json={"reason": "maintenance complete"})
             self.assertEqual(resumed.status_code, 200, resumed.text)
