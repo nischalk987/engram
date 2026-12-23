@@ -82,7 +82,7 @@ class ConsolidationJobTests(unittest.TestCase):
             self.system, self.similarity,
             config=ConsolidationJobConfig(dry_run=False),
             builder=lambda candidate, sources: {
-                "text": "combined alpha and beta",
+                "text": "alpha memory beta memory",
                 "source_lifecycle": "retain",
             },
             clock=lambda: 100.0,
@@ -109,7 +109,7 @@ class ConsolidationJobTests(unittest.TestCase):
             calls["count"] += 1
             if calls["count"] == 1:
                 raise RuntimeError("simulated builder failure")
-            return {"text": "combined gamma and delta"}
+            return {"text": "gamma memory delta memory"}
 
         worker = ConsolidationJobWorker(
             self.system, similarity,
@@ -275,7 +275,7 @@ class ConsolidationJobTests(unittest.TestCase):
         worker = ConsolidationJobWorker(
             self.system, self.similarity,
             config=ConsolidationJobConfig(dry_run=False),
-            builder=lambda candidate, sources: {"text": "safe combined output"},
+            builder=lambda candidate, sources: {"text": "alpha memory beta memory"},
             clock=lambda: 100.0,
         )
         # Force the write path to fail after the builder has returned.
