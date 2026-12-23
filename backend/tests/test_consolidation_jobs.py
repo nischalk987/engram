@@ -1,4 +1,7 @@
 import threading
+import json
+import tempfile
+from pathlib import Path
 import unittest
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -7,6 +10,8 @@ from app.core import (
     ConsolidationJobAlreadyRunning,
     ConsolidationJobConfig,
     ConsolidationJobWorker,
+    InMemoryConsolidationAuditSink,
+    JsonlConsolidationAuditSink,
     MemorySystem,
 )
 
@@ -184,6 +189,140 @@ class ConsolidationJobTests(unittest.TestCase):
         self.assertEqual((first.started_at, first.ended_at), (10.0, 11.0))
         self.assertEqual(len(worker.history), 1)
         self.assertEqual(worker.history[0].run_id, second.run_id)
+
+
+    def test_pause_resume_blocks_runs_and_records_audit(self):
+        worker = ConsolidationJobWorker(self.system, self.similarity, clock=lambda: 100.0)
+        self.assertEqual(worker.pause()["paused"], True)
+        self.assertTrue(worker.paused)
+        with self.assertRaisesRegex(ValueError, "paused"):
+            worker.run_once()
+        self.assertEqual(worker.resume()["paused"], False)
+        self.assertFalse(worker.paused)
+        self.assertEqual(worker.run_once().status, "succeeded")
+        event_types = [event["event_type"] for event in worker.audit_events]
+        self.assertEqual(event_types[:2], ["worker_paused", "worker_resumed"])
+        self.assertIn("run_completed", event_types)
+
+    def test_dry_run_can_be_changed_at_runtime_and_is_audited(self):
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            config=ConsolidationJobConfig(dry_run=True), clock=lambda: 100.0,
+        )
+        self.assertEqual(worker.metrics()["dry_run"], True)
+        self.assertEqual(worker.set_dry_run(False), {"dry_run": False})
+        self.assertEqual(worker.metrics()["dry_run"], False)
+        self.assertEqual(worker.set_dry_run(True), {"dry_run": True})
+        self.assertEqual(worker.metrics()["dry_run"], True)
+        self.assertEqual(worker.metrics()["runs_total"], 0)
+        self.assertEqual(
+            [event["event_type"] for event in worker.audit_events],
+            ["dry_run_changed", "dry_run_changed"],
+        )
+
+    def test_metrics_use_stable_schema_and_count_affected_memories(self):
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            config=ConsolidationJobConfig(dry_run=True),
+            clock=lambda: 100.0,
+        )
+        result = worker.run_once()
+        metrics = worker.metrics()
+        self.assertEqual(metrics["schema_version"], "1.0")
+        self.assertEqual(metrics["runs_total"], 1)
+        self.assertEqual(metrics["runs_succeeded"], 1)
+        self.assertEqual(metrics["candidates_discovered_total"], 1)
+        self.assertEqual(metrics["candidates_processed_total"], 1)
+        self.assertEqual(metrics["memories_created_total"], 0)
+        self.assertEqual(metrics["memories_affected_total"], 2)
+        self.assertEqual(metrics["last_run"]["run_id"], result.run_id)
+        self.assertGreaterEqual(metrics["last_run"]["duration_seconds"], 0.0)
+
+    def test_audit_events_never_include_memory_content_or_builder_output(self):
+        sink = InMemoryConsolidationAuditSink()
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            config=ConsolidationJobConfig(dry_run=False),
+            builder=lambda candidate, sources: {
+                "text": "private derived text",
+                "metadata": {"private": "secret"},
+            },
+            audit_sink=sink, clock=lambda: 100.0,
+        )
+        worker.run_once()
+        serialized = json.dumps(sink.events)
+        self.assertNotIn("alpha memory", serialized)
+        self.assertNotIn("beta memory", serialized)
+        self.assertNotIn("private derived text", serialized)
+        for event in sink.events:
+            self.assertNotIn("text", event)
+            self.assertNotIn("metadata", event)
+            self.assertEqual(event["schema_version"], "1.0")
+
+    def test_jsonl_audit_sink_persists_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "audit.jsonl"
+            sink = JsonlConsolidationAuditSink(path)
+            sink.append({"schema_version": "1.0", "event_type": "worker_paused",
+                         "timestamp": 100.0, "reason_code": "operator"})
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0])["event_type"], "worker_paused")
+            with self.assertRaises(ValueError):
+                sink.append({"event_type": "unsafe", "text": "private memory"})
+
+    def test_failure_metrics_and_rollback_events_are_traceable(self):
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            config=ConsolidationJobConfig(dry_run=False),
+            builder=lambda candidate, sources: {"text": "safe combined output"},
+            clock=lambda: 100.0,
+        )
+        # Force the write path to fail after the builder has returned.
+        original = self.system.consolidate_memories
+        def broken(*args, **kwargs):
+            raise RuntimeError("exception detail contains no memory text")
+        self.system.consolidate_memories = broken
+        try:
+            result = worker.run_once()
+        finally:
+            self.system.consolidate_memories = original
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.failures[0]["error"], "RuntimeError")
+        self.assertTrue(result.failures[0]["rollback_performed"])
+        metrics = worker.metrics()
+        self.assertEqual(metrics["runs_failed"], 1)
+        self.assertEqual(metrics["failures_total"], 1)
+        self.assertEqual(metrics["rollbacks_total"], 1)
+        event_types = [event["event_type"] for event in worker.audit_events]
+        self.assertIn("execution_failed", event_types)
+        self.assertIn("rollback", event_types)
+
+
+    def test_decision_counters_deduplicate_review_retries(self):
+        worker = ConsolidationJobWorker(self.system, self.similarity, clock=lambda: 100.0)
+        worker.audit_event("proposal_approved", review_id="review-1", source_memory_ids=[1, 2])
+        worker.audit_event("proposal_approved", review_id="review-1", source_memory_ids=[1, 2])
+        worker.audit_event("proposal_rejected", review_id="review-2", source_memory_ids=[3, 4])
+        metrics = worker.metrics()
+        self.assertEqual(metrics["candidates_approved_total"], 1)
+        self.assertEqual(metrics["candidates_rejected_total"], 1)
+        self.assertEqual(len(worker.audit_events), 2)
+
+    def test_audit_sink_failure_does_not_break_run_or_leave_worker_locked(self):
+        class BrokenSink:
+            def append(self, event):
+                raise OSError("audit volume unavailable")
+
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            audit_sink=BrokenSink(), clock=lambda: 100.0,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.status, "succeeded")
+        self.assertFalse(worker.is_running)
+        self.assertGreater(worker.metrics()["audit_sink_errors_total"], 0)
+        self.assertEqual(worker.run_once().status, "succeeded")
 
     def test_scheduler_registration_uses_injected_cadence(self):
         scheduler = ManualScheduler()

@@ -493,3 +493,20 @@ class UpdateContradictionStatusRequest(BaseModel):
 class ContradictionListResponse(BaseModel):
     items: list[dict[str, Any]]
     total: int
+
+
+class ConsolidationDryRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dry_run: bool
+
+
+class ConsolidationControlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(default="operator", min_length=1, max_length=200)
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, value):
+        if not value.strip():
+            raise ValueError("reason must be non-empty")
+        return value.strip()

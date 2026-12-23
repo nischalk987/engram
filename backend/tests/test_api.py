@@ -7,6 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.api.main import create_app
+from app.core import ConsolidationJobConfig, InMemoryConsolidationAuditSink
 
 
 class MemoryApiTests(unittest.TestCase):
@@ -727,6 +728,120 @@ class MemoryApiTests(unittest.TestCase):
             response = unauthenticated.post("/memories/consolidate", json={
                 "source_memory_ids": [1, 2], "text": "x"})
             self.assertEqual(response.status_code, 401)
+
+
+    def test_consolidation_operations_routes_are_authenticated_and_report_unconfigured(self):
+        response = self.client.get("/consolidation/operations/metrics")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"schema_version": "1.0", "configured": False})
+        unauthenticated = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key
+        ))
+        with unauthenticated:
+            self.assertEqual(unauthenticated.get("/consolidation/operations/metrics").status_code, 401)
+            self.assertEqual(unauthenticated.post("/consolidation/operations/pause", json={}).status_code, 401)
+
+    def test_consolidation_operations_controls_use_injected_worker(self):
+        class PairSimilarity:
+            def similarity(self, left, right):
+                return 0.99 if {left, right} == {"runtime alpha", "runtime beta"} else 0.0
+
+        self.client.post("/memories", json={"text": "runtime alpha"})
+        self.client.post("/memories", json={"text": "runtime beta"})
+        self.client.__exit__(None, None, None)
+        audit = InMemoryConsolidationAuditSink()
+        client = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key,
+            consolidation_similarity_provider=PairSimilarity(),
+            consolidation_job_config=ConsolidationJobConfig(dry_run=True),
+            consolidation_audit_sink=audit,
+        ), headers=self.headers)
+        with client:
+            paused = client.post("/consolidation/operations/pause", json={"reason": "maintenance"})
+            self.assertEqual(paused.status_code, 200, paused.text)
+            self.assertTrue(paused.json()["paused"])
+            self.assertEqual(client.get("/consolidation/operations/metrics").json()["paused"], True)
+            blocked = client.post("/consolidation/operations/run", json={})
+            self.assertNotEqual(blocked.status_code, 200)
+            resumed = client.post("/consolidation/operations/resume", json={"reason": "maintenance complete"})
+            self.assertEqual(resumed.status_code, 200, resumed.text)
+            changed = client.put("/consolidation/operations/dry-run", json={"dry_run": False})
+            self.assertEqual(changed.status_code, 200, changed.text)
+            metrics = client.get("/consolidation/operations/metrics").json()
+            self.assertTrue(metrics["configured"])
+            self.assertFalse(metrics["dry_run"])
+            audit_response = client.get("/consolidation/operations/audit").json()
+            self.assertGreaterEqual(audit_response["total"], 3)
+            self.assertNotIn("runtime alpha", str(audit_response))
+            self.assertNotIn("runtime beta", str(audit_response))
+
+
+    def test_consolidation_review_decisions_feed_operations_audit_and_metrics(self):
+        class PairSimilarity:
+            def similarity(self, left, right):
+                return 0.0
+
+        ids = []
+        for text in ("review source one", "review source two", "review source three", "review source four"):
+            response = self.client.post("/memories", json={"text": text})
+            self.assertEqual(response.status_code, 201, response.text)
+            ids.append(response.json()["memory_id"])
+        self.client.__exit__(None, None, None)
+        client = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key,
+            consolidation_similarity_provider=PairSimilarity(),
+            consolidation_job_config=ConsolidationJobConfig(dry_run=True),
+            consolidation_audit_sink=InMemoryConsolidationAuditSink(),
+        ), headers=self.headers)
+        with client:
+            approved = client.post("/memories/consolidation-reviews", json={
+                "source_memory_ids": ids[:2], "proposed_text": "reviewed combined fact",
+            })
+            rejected = client.post("/memories/consolidation-reviews", json={
+                "source_memory_ids": ids[2:], "proposed_text": "rejected combined fact",
+            })
+            self.assertEqual(approved.status_code, 201, approved.text)
+            self.assertEqual(rejected.status_code, 201, rejected.text)
+            approve_result = client.post(
+                f"/memories/consolidation-reviews/{approved.json()['review_id']}/decision",
+                json={"decision": "approve", "reviewer": "reviewer-1",
+                      "expected_fingerprint": approved.json()["source_fingerprint"]},
+            )
+            reject_result = client.post(
+                f"/memories/consolidation-reviews/{rejected.json()['review_id']}/decision",
+                json={"decision": "reject", "reviewer": "reviewer-2",
+                      "expected_fingerprint": rejected.json()["source_fingerprint"]},
+            )
+            self.assertEqual(approve_result.status_code, 200, approve_result.text)
+            self.assertEqual(reject_result.status_code, 200, reject_result.text)
+            metrics = client.get("/consolidation/operations/metrics").json()
+            self.assertEqual(metrics["candidates_approved_total"], 1)
+            self.assertEqual(metrics["candidates_rejected_total"], 1)
+            events = client.get("/consolidation/operations/audit").json()["items"]
+            event_types = [event["event_type"] for event in events]
+            self.assertIn("proposal_created", event_types)
+            self.assertIn("proposal_approved", event_types)
+            self.assertIn("proposal_rejected", event_types)
+            self.assertNotIn("review source one", str(events))
+
+    def test_consolidation_run_endpoint_records_metrics(self):
+        class PairSimilarity:
+            def similarity(self, left, right):
+                return 0.99 if {left, right} == {"api alpha", "api beta"} else 0.0
+
+        self.client.post("/memories", json={"text": "api alpha"})
+        self.client.post("/memories", json={"text": "api beta"})
+        self.client.__exit__(None, None, None)
+        client = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key,
+            consolidation_similarity_provider=PairSimilarity(),
+        ), headers=self.headers)
+        with client:
+            response = client.post("/consolidation/operations/run", json={})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["discovered_candidates"], 1)
+            metrics = client.get("/consolidation/operations/metrics").json()
+            self.assertEqual(metrics["runs_total"], 1)
 
 if __name__ == "__main__":
     unittest.main()
