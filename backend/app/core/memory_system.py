@@ -345,8 +345,11 @@ class MemorySystem:
     def decide_consolidation_review(
         self, review_id: str, decision: str, *, reviewer: str,
         expected_fingerprint: str, proposed_text: str | None = None,
-        source_lifecycle: str | None = None,
+        source_lifecycle: str | None = None, confirm_conflicts: bool = False,
+        confirm_destructive: bool = False,
     ) -> dict[str, Any]:
+        if not isinstance(confirm_conflicts, bool) or not isinstance(confirm_destructive, bool):
+            raise MemorySystemError("confirmation flags must be booleans")
         if decision not in {"approve", "reject"}:
             raise MemorySystemError("decision must be approve or reject")
         if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 200:
@@ -368,6 +371,10 @@ class MemorySystem:
             now = float(self._clock())
             updated.update({"reviewer": reviewer.strip(), "decision": decision,
                             "decided_at": now, "updated_at": now})
+            history = list(updated.get("decision_history", []))
+            history.append({"reviewer": reviewer.strip(), "decision": decision,
+                            "decided_at": now, "expected_fingerprint": expected_fingerprint})
+            updated["decision_history"] = history
             if decision == "reject":
                 updated["status"] = "rejected"
             else:
@@ -377,6 +384,10 @@ class MemorySystem:
                     raise MemorySystemError("proposed_text must not be empty")
                 if lifecycle not in {"retain", "archive"}:
                     raise MemorySystemError("source_lifecycle must be retain or archive")
+                if current["conflicts"] and not confirm_conflicts:
+                    raise MemorySystemError("conflict-bearing proposals require confirm_conflicts=true")
+                if lifecycle == "archive" and not confirm_destructive:
+                    raise MemorySystemError("archival requires confirm_destructive=true")
                 result, replayed = self.consolidate_memories(
                     current["source_memory_ids"], text, metadata=current["metadata"],
                     tags=current["tags"], importance=current["importance"],
