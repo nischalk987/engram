@@ -59,9 +59,12 @@ does not need a model download or network access.
 ## Runtime quality gate
 
 `MemorySystem.consolidate_memories` accepts optional `required_facts` and
-`required_attributes`. When omitted, each source sentence is treated as a
-required fact. Every required fact must appear in the proposal text, and the
-stored provenance must include the exact source IDs. Failure raises
+`required_attributes`. Every declared required fact must appear in the proposal
+text, and the stored provenance must include the exact source IDs. When no fact
+contract is supplied, the report marks zero declared facts; the evaluator does
+not claim to measure semantic preservation for unconstrained natural-language
+content. Production builders should supply an explicit fact/attribute contract.
+Failure raises
 `MemorySystemError` before any new memory or relationship is persisted.
 Successful consolidations store the evaluation under
 `_engram_quality_evaluation` and copy it into the
@@ -90,9 +93,10 @@ The fact matcher is normalized literal containment. It does not understand
 synonyms, paraphrases, numeric equivalence, negation scope, or semantic
 entailment. This conservative design can reject a semantically correct
 paraphrase; it should not be interpreted as a formal proof that accepted text
-is fully equivalent to its sources. For production builders, supply explicit
-atomic `required_facts` and `required_attributes` extracted or confirmed by a
-trusted upstream stage, and retain original source memories for audit/review.
+is fully equivalent to its sources. A zero-fact evaluation is not evidence of
+preservation. For production builders, supply explicit atomic `required_facts`
+and `required_attributes` extracted or confirmed by a trusted upstream stage,
+and retain original source memories for audit/review.
 Retrieval comparisons must be provided as paired before/after hit counts using
 the same query set and relevance labels; the evaluator does not invent those
 measurements.
