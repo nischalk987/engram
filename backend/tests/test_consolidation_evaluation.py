@@ -6,6 +6,7 @@ from app.core.consolidation_evaluation import (
     DATASET_VERSION,
     evaluate_consolidation,
     evaluate_dataset,
+    evaluate_stored_consolidation,
     fact_preservation,
 )
 
@@ -84,6 +85,29 @@ class ConsolidationEvaluationTests(unittest.TestCase):
         self.assertAlmostEqual(result.pre_retrieval_recall, 0.5)
         self.assertAlmostEqual(result.post_retrieval_recall, 0.75)
         self.assertAlmostEqual(result.retrieval_recall_delta, 0.25)
+
+
+    def test_stored_consolidation_requires_source_ids_and_snapshots(self):
+        stored = Source(99, "Account tier: gold. Renewal date: 2027-03-15. Region: APAC. Support level: 24x7.")
+        stored.metadata = {"_engram_consolidation": {
+            "source_memory_ids": [1, 2],
+            "sources": [{"memory_id": 1}, {"memory_id": 2}],
+        }}
+        result = evaluate_stored_consolidation(
+            self.sources, stored,
+            required_facts=["Account tier: gold", "Renewal date: 2027-03-15"],
+        )
+        self.assertTrue(result.passed)
+        self.assertTrue(result.provenance_complete)
+
+    def test_stored_consolidation_rejects_missing_source_snapshot(self):
+        stored = Source(99, "Account tier: gold. Renewal date: 2027-03-15.")
+        stored.metadata = {"_engram_consolidation": {
+            "source_memory_ids": [1, 2], "sources": [{"memory_id": 1}],
+        }}
+        result = evaluate_stored_consolidation(self.sources, stored)
+        self.assertFalse(result.passed)
+        self.assertIn("source_provenance_incomplete", result.failed_checks)
 
     def test_synthetic_dataset_report_is_reproducible(self):
         dataset = {
