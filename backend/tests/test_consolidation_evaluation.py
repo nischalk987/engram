@@ -38,6 +38,15 @@ class ConsolidationEvaluationTests(unittest.TestCase):
         self.assertEqual(result.missing_facts, ("Renewal date: 2027-03-15",))
         self.assertEqual(result.preservation_rate, 0.5)
 
+
+    def test_fact_preservation_ignores_whitespace_formatting(self):
+        result = fact_preservation(
+            ["alpha memory", "beta memory"],
+            "alpha memory beta memory",
+        )
+        self.assertTrue(result.passed)
+        self.assertEqual(result.preservation_rate, 1.0)
+
     def test_complete_proposal_and_traceability_pass(self):
         result = evaluate_consolidation(
             self.sources,
