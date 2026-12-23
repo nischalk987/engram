@@ -262,7 +262,8 @@ def evaluate_stored_consolidation(
         proposal,
         required_facts=required_facts,
         required_attributes=required_attributes,
-        expected_source_ids=[getattr(item, "memory_id", None) for item in source_snapshots],
+        expected_source_ids=[item for item in declared_ids
+                             if isinstance(item, int) and not isinstance(item, bool)],
     )
     expected = sorted(getattr(item, "memory_id", None) for item in source_snapshots)
     stored_ids = sorted(declared_ids) if all(
