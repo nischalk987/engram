@@ -1,7 +1,7 @@
 """Validated request and response models for the ENGRAM HTTP API."""
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 
 class StoreMemoryRequest(BaseModel):
@@ -122,7 +122,7 @@ class SupersedeMemoryRequest(BaseModel):
 
 class ConsolidateMemoriesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source_memory_ids: list[int] = Field(min_length=2, max_length=100)
+    source_memory_ids: list[StrictInt] = Field(min_length=2, max_length=100)
     text: str = Field(min_length=1, max_length=100_000)
     metadata: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] | None = None
