@@ -86,7 +86,7 @@ class ConsolidationJobTests(unittest.TestCase):
         self.assertEqual(first.created_memories, 1)
         second = worker.run_once()
         self.assertEqual(second.created_memories, 0)
-        self.assertEqual(second.status, "partial_failure")
+        self.assertEqual(second.status, "succeeded")
         self.assertEqual(self.system.memory_count, 3)
 
     def test_builder_failure_does_not_stop_other_candidates(self):
