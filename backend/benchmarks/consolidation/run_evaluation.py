@@ -5,7 +5,12 @@ import argparse
 import json
 from pathlib import Path
 
-from app.core.consolidation_evaluation import evaluate_dataset
+try:
+    from app.core.consolidation_evaluation import evaluate_dataset
+except ModuleNotFoundError:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from app.core.consolidation_evaluation import evaluate_dataset
 
 
 def main() -> int:
