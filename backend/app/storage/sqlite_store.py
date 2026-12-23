@@ -139,12 +139,19 @@ class SQLiteMemoryStore:
                 )
                 if next_relationship_id <= max((edge[0] for edge in relationships), default=0):
                     raise SQLiteStoreError("next_relationship_id must be greater than every stored relationship ID")
-                return vector_size, next_memory_id, records, relationships, next_relationship_id
+                review_row = self._connection.execute(
+                    "SELECT value FROM metadata WHERE key='consolidation_review_ledger'"
+                ).fetchone()
+                review_ledger = json.loads(review_row[0]) if review_row and review_row[0] else {}
+                if not isinstance(review_ledger, dict):
+                    raise SQLiteStoreError("consolidation review ledger must be an object")
+                return vector_size, next_memory_id, records, relationships, next_relationship_id, review_ledger
             except (sqlite3.Error, ValueError, TypeError, json.JSONDecodeError) as exc:
                 raise SQLiteStoreError(f"could not load memory database: {exc}") from exc
 
     def save_state(self, vector_size: int, next_memory_id: int, records: Iterable[tuple],
-                   relationships: Iterable[tuple] = (), next_relationship_id: int = 1) -> None:
+                   relationships: Iterable[tuple] = (), next_relationship_id: int = 1,
+                   review_ledger: dict | None = None) -> None:
         snapshot = []
         for record in records:
             if len(record) == 5:
@@ -169,6 +176,11 @@ class SQLiteMemoryStore:
                     self._connection.execute(
                         "UPDATE metadata SET value=? WHERE key='next_relationship_id'",
                         (str(next_relationship_id),),
+                    )
+                    self._connection.execute(
+                        "INSERT INTO metadata(key,value) VALUES('consolidation_review_ledger',?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (json.dumps(review_ledger or {}, ensure_ascii=False, allow_nan=False),),
                     )
                     # Capture relationships before replacing memory rows. Their foreign keys
                     # are intentionally removed/reinserted inside this same transaction.

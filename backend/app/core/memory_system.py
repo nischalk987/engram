@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import threading
 import math
 import time
 from collections.abc import Mapping, Sequence
@@ -180,6 +182,7 @@ class MemorySystem:
             self._store = SQLiteMemoryStore(database_path) if database_path is not None else None
             persisted_size, next_memory_id, records, relationships = (None, 1, [], [])
             next_relationship_id = 1
+            review_ledger = {}
             if self._store is not None:
                 loaded = self._store.load()
                 if len(loaded) == 3:
@@ -188,6 +191,8 @@ class MemorySystem:
                 elif len(loaded) == 4:
                     persisted_size, next_memory_id, records, relationships = loaded
                     next_relationship_id = max((edge[0] for edge in relationships), default=0) + 1
+                elif len(loaded) == 6:
+                    persisted_size, next_memory_id, records, relationships, next_relationship_id, review_ledger = loaded
                 else:
                     persisted_size, next_memory_id, records, relationships, next_relationship_id = loaded
             if persisted_size is not None and persisted_size != vector_size:
@@ -207,6 +212,8 @@ class MemorySystem:
             self._patterns: dict[int, tuple[int, ...]] = {}
             self._relationships: dict[int, MemoryRelationship] = {}
             self._next_relationship_id = next_relationship_id
+            self._review_lock = threading.RLock()
+            self._review_ledger: dict[str, dict[str, Any]] = _normalize_metadata(review_ledger)
             self._restore_records(records, next_memory_id)
             self._restore_relationships(relationships)
             self._refresh_active_memories()
@@ -220,6 +227,198 @@ class MemorySystem:
             if self._store is not None:
                 self._store.close()
             raise
+
+
+    def list_consolidation_reviews(self, *, status: str | None = None) -> tuple[dict[str, Any], ...]:
+        allowed = {"pending", "approved", "rejected"}
+        if status is not None and status not in allowed:
+            raise MemorySystemError("status must be one of: pending, approved, rejected")
+        with self._review_lock:
+            records = [json.loads(json.dumps(item)) for item in self._review_ledger.values()
+                       if status is None or item.get("status") == status]
+        return tuple(sorted(records, key=lambda item: (item["created_at"], item["review_id"])))
+
+    def get_consolidation_review(self, review_id: str) -> dict[str, Any]:
+        with self._review_lock:
+            item = self._review_ledger.get(review_id)
+            if item is None:
+                raise MemorySystemError(f"unknown consolidation review: {review_id}")
+            return json.loads(json.dumps(item))
+
+    def _review_source_snapshots(self, source_ids: Sequence[int]) -> list[dict[str, Any]]:
+        now = float(self._clock())
+        snapshots = []
+        for mid in source_ids:
+            if isinstance(mid, bool) or not isinstance(mid, int) or mid <= 0:
+                raise MemorySystemError("source_memory_ids must contain positive integers")
+            if mid not in self._patterns:
+                raise MemorySystemError(f"unknown source memory ID: {mid}")
+            if self._is_expired(mid, now) or not self._is_lifecycle_active(mid) or not self._is_current_temporal_version(mid, now):
+                raise MemorySystemError(f"inactive source memory ID: {mid}")
+            item = self._snapshot(mid, self._patterns[mid])
+            metadata = item.metadata or {}
+            snapshots.append({
+                "memory_id": mid, "text": item.text, "created_at": item.created_at,
+                "importance": item.importance, "tags": list(item.tags),
+                "confidence": metadata.get("_engram_confidence"),
+                "provenance": metadata.get("_engram_consolidation"),
+                "metadata": {key: value for key, value in metadata.items()
+                             if key not in {"_engram_lifecycle", "_engram_consolidation", "_engram_confidence"}},
+            })
+        return snapshots
+
+    @staticmethod
+    def _review_source_fingerprint(snapshots: Sequence[Mapping[str, Any]]) -> str:
+        payload = json.dumps(list(snapshots), sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def create_consolidation_review(
+        self, source_memory_ids: Sequence[int], proposed_text: str, *,
+        metadata: Mapping[str, Any] | None = None, tags: Sequence[str] | None = None,
+        importance: int | float | None = None, source_lifecycle: str = "retain",
+        reasons: Sequence[str] = (), idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        if isinstance(source_memory_ids, (str, bytes)) or not isinstance(source_memory_ids, Sequence):
+            raise MemorySystemError("source_memory_ids must be a sequence")
+        ids = list(source_memory_ids)
+        if len(ids) < 2 or len(ids) > 100 or len(ids) != len(set(ids)):
+            raise MemorySystemError("source_memory_ids must contain 2 to 100 unique IDs")
+        ids.sort()
+        if not isinstance(proposed_text, str) or not proposed_text.strip():
+            raise MemorySystemError("proposed_text must not be empty")
+        if source_lifecycle not in {"retain", "archive"}:
+            raise MemorySystemError("source_lifecycle must be retain or archive")
+        if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200):
+            raise MemorySystemError("idempotency_key must be a non-empty string up to 200 characters")
+        if isinstance(reasons, (str, bytes)) or not isinstance(reasons, Sequence) or any(not isinstance(v, str) or not v.strip() for v in reasons):
+            raise MemorySystemError("reasons must be a sequence of non-empty strings")
+        text = normalize_text(proposed_text)
+        normalized_metadata = _normalize_metadata(metadata)
+        normalized_tags = list(_normalize_tags(tags)) if tags is not None else None
+        normalized_importance = None if importance is None else _normalize_importance(importance)
+        with self._review_lock:
+            if idempotency_key:
+                for prior in self._review_ledger.values():
+                    if prior.get("idempotency_key") == idempotency_key:
+                        if (prior["source_memory_ids"] != ids or prior["proposed_text"] != text
+                                or prior["metadata"] != normalized_metadata or prior["tags"] != normalized_tags
+                                or prior["importance"] != normalized_importance or prior["source_lifecycle"] != source_lifecycle):
+                            raise MemorySystemError("idempotency_key was already used for a different proposal")
+                        return json.loads(json.dumps(prior))
+            sources = self._review_source_snapshots(ids)
+            conflicts = []
+            for index, left in enumerate(ids):
+                for right in ids[index + 1:]:
+                    records = [dict(x) for owner in (left, right)
+                               for x in self._metadata[owner].get("_engram_contradictions", [])
+                               if x.get("memory_a_id") == left and x.get("memory_b_id") == right
+                               and x.get("status") not in {"dismissed", "resolved"}]
+                    edges = [e.relationship_id for e in self._relationships.values()
+                             if e.relationship_type == "contradicts"
+                             and {e.source_memory_id, e.target_memory_id} == {left, right}]
+                    if records or edges:
+                        conflicts.append({"source_memory_ids": [left, right],
+                                          "contradiction_records": records,
+                                          "relationship_ids": edges, "reason": "known_contradiction"})
+            fingerprint = self._review_source_fingerprint(sources)
+            now = float(self._clock())
+            review_id = hashlib.sha256(
+                (",".join(map(str, ids)) + fingerprint + now.hex()
+                 + str(len(self._review_ledger))).encode("utf-8")
+            ).hexdigest()
+            record = {
+                "review_id": review_id, "status": "pending", "source_memory_ids": ids,
+                "sources": sources, "source_fingerprint": fingerprint,
+                "proposed_text": text, "metadata": normalized_metadata, "tags": normalized_tags,
+                "importance": normalized_importance, "source_lifecycle": source_lifecycle,
+                "reasons": list(reasons), "conflicts": conflicts,
+                "requires_explicit_approval": bool(conflicts) or source_lifecycle == "archive",
+                "idempotency_key": idempotency_key, "created_at": now, "updated_at": now,
+                "reviewer": None, "decision": None, "decided_at": None, "result_memory_id": None,
+            }
+            before = self._review_ledger
+            self._review_ledger = {**self._review_ledger, review_id: record}
+            try:
+                self._persist()
+            except Exception:
+                self._review_ledger = before
+                raise
+            return json.loads(json.dumps(record))
+
+    def decide_consolidation_review(
+        self, review_id: str, decision: str, *, reviewer: str,
+        expected_fingerprint: str, proposed_text: str | None = None,
+        source_lifecycle: str | None = None, confirm_conflicts: bool = False,
+        confirm_destructive: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(confirm_conflicts, bool) or not isinstance(confirm_destructive, bool):
+            raise MemorySystemError("confirmation flags must be booleans")
+        if decision not in {"approve", "reject"}:
+            raise MemorySystemError("decision must be approve or reject")
+        if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 200:
+            raise MemorySystemError("reviewer must be a non-empty string up to 200 characters")
+        with self._review_lock:
+            current = self._review_ledger.get(review_id)
+            if current is None:
+                raise MemorySystemError(f"unknown consolidation review: {review_id}")
+            if current["status"] != "pending":
+                if current.get("decision") == decision and current.get("reviewer") == reviewer.strip():
+                    return json.loads(json.dumps(current))
+                raise MemorySystemError("consolidation review has already been decided")
+            if expected_fingerprint != current["source_fingerprint"]:
+                raise MemorySystemError("stale consolidation proposal: source fingerprint mismatch")
+            sources = self._review_source_snapshots(current["source_memory_ids"])
+            if self._review_source_fingerprint(sources) != current["source_fingerprint"]:
+                raise MemorySystemError("stale consolidation proposal: source memories changed")
+            updated = json.loads(json.dumps(current))
+            now = float(self._clock())
+            updated.update({"reviewer": reviewer.strip(), "decision": decision,
+                            "decided_at": now, "updated_at": now})
+            history = list(updated.get("decision_history", []))
+            history.append({"reviewer": reviewer.strip(), "decision": decision,
+                            "decided_at": now, "expected_fingerprint": expected_fingerprint,
+                            "confirm_conflicts": confirm_conflicts,
+                            "confirm_destructive": confirm_destructive})
+            updated["decision_history"] = history
+            if decision == "reject":
+                updated["status"] = "rejected"
+            else:
+                text = proposed_text if proposed_text is not None else current["proposed_text"]
+                lifecycle = source_lifecycle if source_lifecycle is not None else current["source_lifecycle"]
+                if not isinstance(text, str) or not text.strip():
+                    raise MemorySystemError("proposed_text must not be empty")
+                if lifecycle not in {"retain", "archive"}:
+                    raise MemorySystemError("source_lifecycle must be retain or archive")
+                if current["conflicts"] and not confirm_conflicts:
+                    raise MemorySystemError("conflict-bearing proposals require confirm_conflicts=true")
+                if lifecycle == "archive" and not confirm_destructive:
+                    raise MemorySystemError("archival requires confirm_destructive=true")
+                approval_metadata = dict(current["metadata"])
+                approval_metadata["_engram_review"] = {
+                    "review_id": review_id, "reviewer": reviewer.strip(),
+                    "decided_at": now, "decision": "approve",
+                    "source_fingerprint": expected_fingerprint,
+                    "confirm_conflicts": confirm_conflicts,
+                    "confirm_destructive": confirm_destructive,
+                }
+                result, replayed = self.consolidate_memories(
+                    current["source_memory_ids"], text, metadata=approval_metadata,
+                    tags=current["tags"], importance=current["importance"],
+                    source_lifecycle=lifecycle, idempotency_key="review:" + review_id,
+                    allow_conflicts=bool(current["conflicts"] and confirm_conflicts),
+                )
+                updated.update({"status": "approved", "approved_text": normalize_text(text),
+                                "source_lifecycle": lifecycle, "result_memory_id": result.memory_id,
+                                "replayed": replayed})
+            before = self._review_ledger
+            self._review_ledger = {**self._review_ledger, review_id: updated}
+            try:
+                self._persist()
+            except Exception:
+                self._review_ledger = before
+                raise
+            return json.loads(json.dumps(updated))
 
     def _restore_records(self, records, next_memory_id=None):
         previous_id = 0
@@ -309,7 +508,11 @@ class MemorySystem:
     def _persist(self) -> None:
         if self._store is not None:
             try:
-                self._store.save_state(self.vector_size, self._next_memory_id, self._all_records(), self._all_relationship_records(), self._next_relationship_id)
+                self._store.save_state(
+                    self.vector_size, self._next_memory_id, self._all_records(),
+                    self._all_relationship_records(), self._next_relationship_id,
+                    self._review_ledger,
+                )
             except Exception as exc:
                 raise MemorySystemError(str(exc)) from exc
 
@@ -829,6 +1032,7 @@ class MemorySystem:
         importance: int | float | None = None,
         source_lifecycle: str = "retain",
         idempotency_key: str | None = None,
+        allow_conflicts: bool = False,
     ) -> tuple[StoredMemory, bool]:
         """Create a provenance-linked memory from explicit active sources.
 
@@ -849,6 +1053,8 @@ class MemorySystem:
             raise MemorySystemError("consolidated text must not be empty")
         if source_lifecycle not in {"retain", "archive"}:
             raise MemorySystemError("source_lifecycle must be 'retain' or 'archive'")
+        if not isinstance(allow_conflicts, bool):
+            raise MemorySystemError("allow_conflicts must be a boolean")
         if idempotency_key is not None and (
             not isinstance(idempotency_key, str) or not idempotency_key.strip()
             or len(idempotency_key) > 200
@@ -914,7 +1120,7 @@ class MemorySystem:
                             "relationship_ids": [edge.relationship_id for edge in edges],
                             "reason": "known_contradiction",
                         })
-            if conflicts:
+            if conflicts and not allow_conflicts:
                 raise MemorySystemError("consolidation conflict: " + json.dumps(conflicts, ensure_ascii=False))
 
             merged_metadata = dict(normalized_metadata)
