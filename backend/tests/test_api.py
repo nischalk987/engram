@@ -678,5 +678,55 @@ class MemoryApiTests(unittest.TestCase):
         with unauthenticated:
             self.assertEqual(unauthenticated.post("/memories/1/resolve", json={}).status_code, 401)
 
+    def test_memory_consolidation_endpoint_provenance_and_idempotency(self):
+        first = self.client.post("/memories", json={"text": "source one"}).json()
+        second = self.client.post("/memories", json={"text": "source two"}).json()
+        payload = {"source_memory_ids": [first["memory_id"], second["memory_id"]],
+                   "text": "merged fact", "idempotency_key": "api-request-1"}
+        created = self.client.post("/memories/consolidate", json=payload)
+        self.assertEqual(created.status_code, 201, created.text)
+        body = created.json()
+        self.assertEqual(body["source_memory_ids"], [first["memory_id"], second["memory_id"]])
+        self.assertFalse(body["replayed"])
+        replayed = self.client.post("/memories/consolidate", json=payload)
+        self.assertEqual(replayed.status_code, 201, replayed.text)
+        self.assertTrue(replayed.json()["replayed"])
+        self.assertEqual(replayed.json()["memory"]["memory_id"], body["memory"]["memory_id"])
+        self.assertEqual(self.client.get("/memories").json()["total"], 3)
+
+    def test_memory_consolidation_endpoint_conflicts_and_missing_sources(self):
+        first = self.client.post("/memories", json={"text": "source one"}).json()
+        second = self.client.post("/memories", json={"text": "source two"}).json()
+        self.client.post("/memories/relationships", json={
+            "source_memory_id": first["memory_id"], "target_memory_id": second["memory_id"],
+            "relationship_type": "contradicts"})
+        response = self.client.post("/memories/consolidate", json={
+            "source_memory_ids": [first["memory_id"], second["memory_id"]], "text": "merged"})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.client.get("/memories").json()["total"], 2)
+        missing = self.client.post("/memories/consolidate", json={
+            "source_memory_ids": [first["memory_id"], 999], "text": "merged"})
+        self.assertEqual(missing.status_code, 404)
+
+    def test_memory_consolidation_endpoint_validates_and_requires_auth(self):
+        invalid_payloads = (
+            {"source_memory_ids": [1], "text": "x"},
+            {"source_memory_ids": [1, 1], "text": "x"},
+            {"source_memory_ids": [True, 2], "text": "x"},
+            {"source_memory_ids": [1, 2], "text": "  "},
+            {"source_memory_ids": [1, 2], "text": "x", "source_lifecycle": "delete"},
+        )
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = self.client.post("/memories/consolidate", json=payload)
+                self.assertNotEqual(response.status_code, 201)
+        unauthenticated = TestClient(create_app(
+            database_path=self.database, vector_size=32, api_key=self.api_key
+        ))
+        with unauthenticated:
+            response = unauthenticated.post("/memories/consolidate", json={
+                "source_memory_ids": [1, 2], "text": "x"})
+            self.assertEqual(response.status_code, 401)
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,6 +120,47 @@ class SupersedeMemoryRequest(BaseModel):
         return value.strip()
 
 
+class ConsolidateMemoriesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_memory_ids: list[int] = Field(min_length=2, max_length=100)
+    text: str = Field(min_length=1, max_length=100_000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    tags: list[str] | None = None
+    importance: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
+    source_lifecycle: str = Field(default="retain", pattern="^(retain|archive)$")
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @field_validator("source_memory_ids")
+    @classmethod
+    def validate_source_ids(cls, value: list[int]) -> list[int]:
+        if any(isinstance(item, bool) or not isinstance(item, int) or item <= 0 for item in value):
+            raise ValueError("source_memory_ids must contain positive integers")
+        if len(value) != len(set(value)):
+            raise ValueError("source_memory_ids must not contain duplicates")
+        return value
+
+    @field_validator("text")
+    @classmethod
+    def validate_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be empty or whitespace-only")
+        return value
+
+    @field_validator("tags")
+    @classmethod
+    def validate_tags(cls, value):
+        if value is not None and any(not isinstance(tag, str) or not tag.strip() for tag in value):
+            raise ValueError("tags must contain non-empty strings")
+        return value
+
+
+class ConsolidationResponse(BaseModel):
+    memory: "MemoryResponse"
+    source_memory_ids: list[int]
+    consolidated_at: float
+    replayed: bool = False
+
+
 class TemporalResolveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     as_of: float | str | None = None
