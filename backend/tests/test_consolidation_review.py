@@ -17,7 +17,7 @@ class ConsolidationReviewApiTests(unittest.TestCase):
         self.headers = {"Authorization": f"Bearer {self.api_key}"}
         self.client = TestClient(create_app(
             database_path=self.database, vector_size=32, api_key=self.api_key,
-        ))
+        ), headers=self.headers)
         self.client.__enter__()
         memory = self.client.app.state.memory_system
         self.first = memory.store("first source fact")
@@ -162,7 +162,7 @@ class ConsolidationReviewApiTests(unittest.TestCase):
         self.client.__exit__(None, None, None)
         reopened = TestClient(create_app(
             database_path=self.database, vector_size=32, api_key=self.api_key,
-        ))
+        ), headers=self.headers)
         reopened.__enter__()
         response = reopened.get(f"/memories/consolidation-reviews/{review['review_id']}")
         self.assertEqual(response.status_code, 200, response.text)
