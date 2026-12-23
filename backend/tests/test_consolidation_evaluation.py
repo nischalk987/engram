@@ -1,5 +1,9 @@
 """Deterministic consolidation evaluation checks."""
 import unittest
+import json
+import subprocess
+import sys
+from pathlib import Path
 from dataclasses import dataclass
 
 from app.core.consolidation_evaluation import (
@@ -108,6 +112,23 @@ class ConsolidationEvaluationTests(unittest.TestCase):
         result = evaluate_stored_consolidation(self.sources, stored)
         self.assertFalse(result.passed)
         self.assertIn("source_provenance_incomplete", result.failed_checks)
+
+
+    def test_benchmark_cli_writes_reproducible_json_report(self):
+        backend = Path(__file__).resolve().parents[1]
+        dataset = backend / "benchmarks" / "consolidation" / "dataset_v1.json"
+        runner = backend / "benchmarks" / "consolidation" / "run_evaluation.py"
+        command = [
+            sys.executable, str(runner), "--dataset", str(dataset),
+            "--seed", "1729", "--provider-name", "unit-test",
+            "--provider-version", "1.0", "--output", "-",
+        ]
+        first = subprocess.run(command, cwd=backend, text=True, capture_output=True)
+        second = subprocess.run(command, cwd=backend, text=True, capture_output=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(json.loads(first.stdout), json.loads(second.stdout))
+        self.assertEqual(json.loads(first.stdout)["summary"]["expectations_matched"], 4)
 
     def test_synthetic_dataset_report_is_reproducible(self):
         dataset = {
