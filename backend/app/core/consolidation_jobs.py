@@ -201,6 +201,7 @@ class ConsolidationJobWorker:
             "rollbacks_total": 0, "duration_seconds_total": 0.0,
         }
         self._last_run: ConsolidationJobRun | None = None
+        self._event_cache: list[dict[str, Any]] = []
 
     @property
     def history(self) -> tuple[ConsolidationJobRun, ...]:
@@ -274,10 +275,17 @@ class ConsolidationJobWorker:
         event = {"schema_version": "1.0", "event_type": event_type}
         event.update({key: value for key, value in fields.items() if key in allowed_fields})
         self._audit_sink.append(event)
+        self._event_cache.append(json.loads(json.dumps(event)))
+        del self._event_cache[:-1000]
 
     @property
     def audit_events(self) -> tuple[dict[str, Any], ...]:
-        return tuple(getattr(self._audit_sink, "events", ()))
+        events = getattr(self._audit_sink, "events", None)
+        if events is not None:
+            return tuple(events)
+        # File/custom sinks need no read API; use process-local event cache for
+        # the administrative endpoint while the sink remains the durable source.
+        return tuple(self._event_cache)
 
     def register(self, scheduler: IntervalScheduler) -> Any:
         """Register run_once with an injected scheduler using configured cadence."""
