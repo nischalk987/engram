@@ -92,3 +92,80 @@ per-candidate failures. Failures are isolated so later candidates can proceed.
 The history is process-local; production deployments should export these
 records to their normal logging/metrics store and use a shared distributed lock
 if multiple worker processes may target the same memory database.
+
+
+## Monitoring, audit events, and operator controls
+
+The worker exposes a versioned metrics snapshot via `worker.metrics()`. Its
+`schema_version` is `1.0`; counters include total/succeeded/partial-failure/
+failed/cancelled runs, discovered and processed candidates, approved/rejected
+proposals, created and affected memories, failures, rollback attempts, and
+cumulative duration. `last_run` contains the run ID, status, timestamps,
+duration, candidate IDs, counts, dry-run mode, and sanitized failure types.
+Counters are process-local and reset when the worker process restarts.
+
+Pass a `ConsolidationAuditSink` to the worker to persist or export events.
+`JsonlConsolidationAuditSink(path)` appends versioned JSONL records;
+`InMemoryConsolidationAuditSink` is bounded and intended for tests/ephemeral
+use. An enterprise deployment can implement the protocol to forward records to
+its append-only audit service.
+
+### Audit event schema v1.0
+
+Every event contains `schema_version` and `event_type`. Optional fields are
+`timestamp`, `run_id`, `review_id`, `source_memory_ids`,
+`candidate_count`, `discovered_candidates`, `processed_candidates`,
+`created_memories`, `affected_memory_count`, `duration_seconds`,
+`status`, `dry_run`, `error_type`, `reason_code`, and
+`rollback_performed`. Event types include:
+
+- `candidate_detected`, `proposal_created`, `proposal_approved`,
+  `proposal_rejected`
+- `run_started`, `execution_started`, `execution_succeeded`,
+  `execution_failed`, `rollback`, `run_completed`
+- `worker_paused`, `worker_resumed`, `dry_run_changed`
+
+Audit records intentionally omit raw memory text, builder output, metadata,
+prompts, and exception messages. Failures are represented by a stable exception
+type; source IDs provide traceability back to access-controlled memory records.
+
+### Authenticated operational API
+
+Configure `create_app` with `consolidation_similarity_provider` to create the
+worker against the app's live `MemorySystem` during startup. Optional
+`consolidation_job_config`, `consolidation_builder`, and
+`consolidation_audit_sink` customize it. When no similarity provider is
+configured, operational metrics report `configured: false` and mutating
+control/run endpoints return service unavailable.
+
+- `GET /consolidation/operations/metrics` — versioned counts and last-run data.
+- `GET /consolidation/operations/audit?limit=100` — latest content-free audit events.
+- `POST /consolidation/operations/run` — trigger one run; returns 409 when paused
+  or already running.
+- `POST /consolidation/operations/pause` and `/resume` — stop/start acceptance
+  of new runs. An active candidate is allowed to finish.
+- `PUT /consolidation/operations/dry-run` with `{"dry_run": true}` or
+  `{"dry_run": false}` — update dry-run mode while idle. Dry-run remains the
+  default. Changing it during a run is rejected.
+
+All operational routes require the configured bearer API key. The audit route
+is not a substitute for access controls on source memories.
+
+### Troubleshooting and safeguards
+
+- **No candidates:** verify the similarity provider and discovery threshold.
+  The hash embedding provider is not a semantic similarity model.
+- **Worker paused:** inspect the metrics `paused` field and resume only after
+  the operational hold is cleared.
+- **Builder failures:** the audit records a safe exception type and source IDs;
+  inspect application-side diagnostics without logging private memory payloads.
+- **Rollback event:** a rollback marker is emitted when the consolidation write
+  was entered and raised; the consolidation transaction restores in-memory
+  state and only persists after successful validation.
+- **Unexpected metrics reset:** counters are in process memory. Export snapshots
+  regularly to a durable metrics system.
+- **Multiple workers/processes:** the worker lock protects one process only.
+  Use an external distributed lock and shared transactional database before
+  running multiple replicas.
+- **Audit durability:** use `JsonlConsolidationAuditSink` or a custom durable
+  sink; the default in-memory sink is not suitable for production retention.
