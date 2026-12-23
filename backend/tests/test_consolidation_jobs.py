@@ -94,6 +94,33 @@ class ConsolidationJobTests(unittest.TestCase):
         self.assertEqual(second.status, "succeeded")
         self.assertEqual(self.system.memory_count, 3)
 
+
+    def test_write_mode_rejects_builder_output_that_loses_source_fact(self):
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            config=ConsolidationJobConfig(dry_run=False),
+            builder=lambda candidate, sources: {"text": "only alpha memory"},
+            clock=lambda: 100.0,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(self.system.memory_count, 2)
+        self.assertIn("ConsolidationJobError", result.failures[0]["error"])
+
+    def test_write_mode_accepts_fact_preserving_builder_output(self):
+        worker = ConsolidationJobWorker(
+            self.system, self.similarity,
+            config=ConsolidationJobConfig(dry_run=False),
+            builder=lambda candidate, sources: {
+                "text": "alpha memory beta memory",
+                "required_facts": ["alpha memory", "beta memory"],
+            },
+            clock=lambda: 100.0,
+        )
+        result = worker.run_once()
+        self.assertEqual(result.status, "succeeded")
+        self.assertEqual(result.created_memories, 1)
+
     def test_builder_failure_does_not_stop_other_candidates(self):
         self.system.store("gamma memory")
         self.system.store("delta memory")
