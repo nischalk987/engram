@@ -392,6 +392,7 @@ class MemorySystem:
                     current["source_memory_ids"], text, metadata=current["metadata"],
                     tags=current["tags"], importance=current["importance"],
                     source_lifecycle=lifecycle, idempotency_key="review:" + review_id,
+                    allow_conflicts=bool(current["conflicts"] and confirm_conflicts),
                 )
                 updated.update({"status": "approved", "approved_text": normalize_text(text),
                                 "source_lifecycle": lifecycle, "result_memory_id": result.memory_id,
@@ -1017,6 +1018,7 @@ class MemorySystem:
         importance: int | float | None = None,
         source_lifecycle: str = "retain",
         idempotency_key: str | None = None,
+        allow_conflicts: bool = False,
     ) -> tuple[StoredMemory, bool]:
         """Create a provenance-linked memory from explicit active sources.
 
@@ -1037,6 +1039,8 @@ class MemorySystem:
             raise MemorySystemError("consolidated text must not be empty")
         if source_lifecycle not in {"retain", "archive"}:
             raise MemorySystemError("source_lifecycle must be 'retain' or 'archive'")
+        if not isinstance(allow_conflicts, bool):
+            raise MemorySystemError("allow_conflicts must be a boolean")
         if idempotency_key is not None and (
             not isinstance(idempotency_key, str) or not idempotency_key.strip()
             or len(idempotency_key) > 200
@@ -1102,7 +1106,7 @@ class MemorySystem:
                             "relationship_ids": [edge.relationship_id for edge in edges],
                             "reason": "known_contradiction",
                         })
-            if conflicts:
+            if conflicts and not allow_conflicts:
                 raise MemorySystemError("consolidation conflict: " + json.dumps(conflicts, ensure_ascii=False))
 
             merged_metadata = dict(normalized_metadata)
