@@ -101,7 +101,7 @@ class ConsolidationReviewApiTests(unittest.TestCase):
 
     def test_stale_source_proposal_is_rejected(self):
         review = self.create_review()
-        changed = self.client.put(f"/memories/{self.first['memory_id']}", json={
+        changed = self.client.put(f"/memories/{self.first.memory_id}", json={
             "text": "source fact changed after proposal",
         })
         self.assertEqual(changed.status_code, 200, changed.text)
