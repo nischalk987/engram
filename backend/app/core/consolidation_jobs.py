@@ -7,11 +7,13 @@ Dry-run is the default and never writes memories.
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as dataclass_replace
 from typing import Any, Protocol
+from pathlib import Path
 
 from .consolidation_discovery import (
     ConsolidationCandidate,
@@ -88,6 +90,75 @@ class ConsolidationJobRun:
     candidate_ids: tuple[tuple[int, ...], ...]
     dry_run: bool
 
+    @property
+    def duration_seconds(self) -> float | None:
+        return None if self.ended_at is None else max(0.0, self.ended_at - self.started_at)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id, "status": self.status,
+            "started_at": self.started_at, "ended_at": self.ended_at,
+            "duration_seconds": self.duration_seconds,
+            "discovered_candidates": self.discovered_candidates,
+            "processed_candidates": self.processed_candidates,
+            "created_memories": self.created_memories,
+            "affected_memory_count": sum(len(ids) for ids in self.candidate_ids),
+            "candidate_ids": [list(ids) for ids in self.candidate_ids],
+            "failures": [dict(item) for item in self.failures],
+            "dry_run": self.dry_run,
+        }
+
+
+class ConsolidationAuditSink(Protocol):
+    """Append-only sink for content-free structured audit events."""
+
+    def append(self, event: Mapping[str, Any]) -> None:
+        ...
+
+
+class JsonlConsolidationAuditSink:
+    """Append JSON events to a local file without exposing memory content."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path).expanduser()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+
+    def append(self, event: Mapping[str, Any]) -> None:
+        forbidden = {"text", "memory", "memory_text", "content", "prompt", "metadata", "proposal", "output"}
+        if forbidden.intersection(str(key).casefold() for key in event):
+            raise ConsolidationJobError("audit event contains a forbidden content field")
+        line = json.dumps(dict(event), sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._lock:
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+                handle.flush()
+
+
+class InMemoryConsolidationAuditSink:
+    """Thread-safe bounded sink for ephemeral applications and tests."""
+
+    def __init__(self, *, limit: int = 1000) -> None:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ConsolidationJobError("audit limit must be a positive integer")
+        self.limit = limit
+        self._lock = threading.Lock()
+        self._events: list[dict[str, Any]] = []
+
+    def append(self, event: Mapping[str, Any]) -> None:
+        forbidden = {"text", "memory", "memory_text", "content", "prompt", "metadata", "proposal", "output"}
+        if forbidden.intersection(str(key).casefold() for key in event):
+            raise ConsolidationJobError("audit event contains a forbidden content field")
+        json.dumps(dict(event), allow_nan=False)
+        with self._lock:
+            self._events.append(json.loads(json.dumps(dict(event))))
+            del self._events[:-self.limit]
+
+    @property
+    def events(self) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            return tuple(json.loads(json.dumps(item)) for item in self._events)
+
 
 class ConsolidationJobWorker:
     """Runs discovery and safe consolidation without owning a scheduler thread."""
@@ -100,6 +171,7 @@ class ConsolidationJobWorker:
         config: ConsolidationJobConfig | None = None,
         builder: ConsolidationBuilder | None = None,
         clock: Callable[[], float] | None = None,
+        audit_sink: ConsolidationAuditSink | None = None,
     ) -> None:
         if not isinstance(memory_system, MemorySystem):
             raise ConsolidationJobError("memory_system must be a MemorySystem")
@@ -117,6 +189,18 @@ class ConsolidationJobWorker:
         self._next_run_id = 1
         self._history: list[ConsolidationJobRun] = []
         self._scheduler_handle: Any = None
+        self._metrics_lock = threading.Lock()
+        self._audit_sink = audit_sink or InMemoryConsolidationAuditSink()
+        self._paused = threading.Event()
+        self._counters = {
+            "runs_total": 0, "runs_succeeded": 0, "runs_partial_failure": 0,
+            "runs_failed": 0, "runs_cancelled": 0, "candidates_discovered_total": 0,
+            "candidates_approved_total": 0, "candidates_rejected_total": 0,
+            "candidates_processed_total": 0, "memories_created_total": 0,
+            "memories_affected_total": 0, "failures_total": 0,
+            "rollbacks_total": 0, "duration_seconds_total": 0.0,
+        }
+        self._last_run: ConsolidationJobRun | None = None
 
     @property
     def history(self) -> tuple[ConsolidationJobRun, ...]:
@@ -125,6 +209,70 @@ class ConsolidationJobWorker:
     @property
     def is_running(self) -> bool:
         return self._lock.locked()
+
+
+    @property
+    def paused(self) -> bool:
+        return self._paused.is_set()
+
+    def pause(self, *, reason: str = "operator") -> dict[str, Any]:
+        if not isinstance(reason, str) or not reason.strip():
+            raise ConsolidationJobError("pause reason must be non-empty")
+        self._paused.set()
+        self._audit("worker_paused", timestamp=float(self._clock()), reason_code="operator")
+        return {"paused": True}
+
+    def resume(self, *, reason: str = "operator") -> dict[str, Any]:
+        if not isinstance(reason, str) or not reason.strip():
+            raise ConsolidationJobError("resume reason must be non-empty")
+        self._paused.clear()
+        self._audit("worker_resumed", timestamp=float(self._clock()), reason_code="operator")
+        return {"paused": False}
+
+    def set_dry_run(self, enabled: bool, *, reason: str = "operator") -> dict[str, Any]:
+        if not isinstance(enabled, bool):
+            raise ConsolidationJobError("dry_run must be a boolean")
+        if self.is_running:
+            raise ConsolidationJobAlreadyRunning("cannot change dry_run while a run is active")
+        self.config = dataclass_replace(self.config, dry_run=enabled)
+        self._audit("dry_run_changed", timestamp=float(self._clock()),
+                    dry_run=enabled, reason_code="operator")
+        return {"dry_run": enabled}
+
+    def metrics(self) -> dict[str, Any]:
+        with self._metrics_lock:
+            counters = dict(self._counters)
+            last = self._last_run
+        return {"schema_version": "1.0", "paused": self.paused,
+                "dry_run": self.config.dry_run, **counters,
+                "last_run": None if last is None else last.to_dict()}
+
+    def audit_event(self, event_type: str, **fields: Any) -> None:
+        allowed = {
+            "candidate_detected", "proposal_created", "proposal_approved",
+            "proposal_rejected", "execution_started", "execution_succeeded",
+            "execution_failed", "rollback", "worker_paused", "worker_resumed",
+            "dry_run_changed", "run_started", "run_completed",
+        }
+        if event_type not in allowed:
+            raise ConsolidationJobError("unsupported consolidation audit event")
+        self._audit(event_type, timestamp=float(self._clock()), **fields)
+
+    def _audit(self, event_type: str, **fields: Any) -> None:
+        allowed_fields = {
+            "schema_version", "event_type", "timestamp", "run_id", "review_id",
+            "source_memory_ids", "candidate_count", "discovered_candidates",
+            "processed_candidates", "created_memories", "affected_memory_count",
+            "duration_seconds", "status", "dry_run", "error_type", "reason_code",
+            "rollback_performed",
+        }
+        event = {"schema_version": "1.0", "event_type": event_type}
+        event.update({key: value for key, value in fields.items() if key in allowed_fields})
+        self._audit_sink.append(event)
+
+    @property
+    def audit_events(self) -> tuple[dict[str, Any], ...]:
+        return tuple(getattr(self._audit_sink, "events", ()))
 
     def register(self, scheduler: IntervalScheduler) -> Any:
         """Register run_once with an injected scheduler using configured cadence."""
@@ -147,8 +295,13 @@ class ConsolidationJobWorker:
 
     def run_once(self) -> ConsolidationJobRun:
         """Execute one deterministic run; concurrent triggers fail fast."""
+        if self.paused:
+            raise ConsolidationJobError("consolidation worker is paused")
         if not self._lock.acquire(blocking=False):
             raise ConsolidationJobAlreadyRunning("a consolidation job run is already active")
+        if self.paused:
+            self._lock.release()
+            raise ConsolidationJobError("consolidation worker is paused")
         run_id = self._next_run_id
         self._next_run_id += 1
         started = float(self._clock())
@@ -158,6 +311,7 @@ class ConsolidationJobWorker:
         status = "succeeded"
         try:
             self._cancel.clear()
+            self._audit("run_started", timestamp=started, run_id=run_id, dry_run=self.config.dry_run)
             memories = self.memory_system.list_memories()
             if len(memories) > self.config.max_memories:
                 raise ConsolidationJobError(
@@ -169,6 +323,9 @@ class ConsolidationJobWorker:
                 config=self.config.discovery,
                 now=started,
             )[: self.config.max_candidates_per_run]
+            for candidate in candidates:
+                self._audit("candidate_detected", timestamp=float(self._clock()),
+                            run_id=run_id, source_memory_ids=list(candidate.source_memory_ids))
             for offset in range(0, len(candidates), self.config.batch_size):
                 batch = candidates[offset:offset + self.config.batch_size]
                 for candidate in batch:
@@ -178,6 +335,8 @@ class ConsolidationJobWorker:
                     processed += 1
                     if self.config.dry_run:
                         continue
+                    self._audit("execution_started", timestamp=float(self._clock()),
+                                run_id=run_id, source_memory_ids=list(candidate.source_memory_ids))
                     if self.builder is None:
                         failures.append({
                             "source_memory_ids": list(candidate.source_memory_ids),
@@ -210,18 +369,28 @@ class ConsolidationJobWorker:
                         )
                         if not replayed:
                             created += 1
+                        self._audit("execution_succeeded", timestamp=float(self._clock()),
+                                    run_id=run_id, source_memory_ids=list(candidate.source_memory_ids))
                     except Exception as exc:  # isolate one candidate from the rest of the run
                         failures.append({
                             "source_memory_ids": list(candidate.source_memory_ids),
-                            "error": f"{type(exc).__name__}: {exc}",
+                            "error": type(exc).__name__,
                         })
+                        self._audit("execution_failed", timestamp=float(self._clock()),
+                                    run_id=run_id, source_memory_ids=list(candidate.source_memory_ids),
+                                    error_type=type(exc).__name__)
+                        self._audit("rollback", timestamp=float(self._clock()),
+                                    run_id=run_id, source_memory_ids=list(candidate.source_memory_ids),
+                                    rollback_performed=True)
                 if status == "cancelled":
                     break
             if status != "cancelled" and failures:
                 status = "partial_failure" if processed > len(failures) else "failed"
         except Exception as exc:
             status = "failed"
-            failures.append({"source_memory_ids": [], "error": f"{type(exc).__name__}: {exc}"})
+            failures.append({"source_memory_ids": [], "error": type(exc).__name__})
+            self._audit("execution_failed", timestamp=float(self._clock()),
+                        run_id=run_id, error_type=type(exc).__name__)
         finally:
             ended = float(self._clock())
             record = ConsolidationJobRun(
@@ -238,5 +407,24 @@ class ConsolidationJobWorker:
             )
             self._history.append(record)
             del self._history[:-self.config.history_limit]
+            self._last_run = record
+            with self._metrics_lock:
+                self._counters["runs_total"] += 1
+                self._counters[f"runs_{status}"] = self._counters.get(f"runs_{status}", 0) + 1
+                self._counters["candidates_discovered_total"] += record.discovered_candidates
+                self._counters["candidates_processed_total"] += record.processed_candidates
+                self._counters["memories_created_total"] += record.created_memories
+                self._counters["memories_affected_total"] += sum(len(ids) for ids in record.candidate_ids)
+                self._counters["failures_total"] += len(record.failures)
+                self._counters["duration_seconds_total"] += record.duration_seconds or 0.0
+                self._counters["rollbacks_total"] += sum(
+                    1 for item in record.failures if item.get("rollback_performed")
+                )
+            self._audit("run_completed", timestamp=ended, run_id=run_id, status=status,
+                        dry_run=record.dry_run, discovered_candidates=record.discovered_candidates,
+                        processed_candidates=record.processed_candidates,
+                        created_memories=record.created_memories,
+                        affected_memory_count=sum(len(ids) for ids in record.candidate_ids),
+                        duration_seconds=record.duration_seconds or 0.0)
             self._lock.release()
         return record
