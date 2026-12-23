@@ -19,8 +19,9 @@ class ConsolidationReviewApiTests(unittest.TestCase):
             database_path=self.database, vector_size=32, api_key=self.api_key,
         ))
         self.client.__enter__()
-        self.first = self.client.post("/memories", json={"text": "first source fact"}).json()
-        self.second = self.client.post("/memories", json={"text": "second source fact"}).json()
+        memory = self.client.app.state.memory_system
+        self.first = memory.store("first source fact")
+        self.second = memory.store("second source fact")
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
@@ -28,7 +29,7 @@ class ConsolidationReviewApiTests(unittest.TestCase):
 
     def create_review(self, **overrides):
         payload = {
-            "source_memory_ids": [self.first["memory_id"], self.second["memory_id"]],
+            "source_memory_ids": [self.first.memory_id, self.second.memory_id],
             "proposed_text": "combined reviewed fact",
             "reasons": ["high semantic similarity"],
             "idempotency_key": "review-proposal-1",
@@ -57,7 +58,7 @@ class ConsolidationReviewApiTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(review["status"], "pending")
         self.assertEqual([item["memory_id"] for item in review["sources"]],
-                         [self.first["memory_id"], self.second["memory_id"]])
+                         [self.first.memory_id, self.second.memory_id])
         self.assertIn("source_fingerprint", review)
         self.assertEqual(review["reasons"], ["high semantic similarity"])
         listed = self.client.get("/memories/consolidation-reviews?status=pending").json()
@@ -110,7 +111,7 @@ class ConsolidationReviewApiTests(unittest.TestCase):
 
     def test_conflict_requires_explicit_confirmation(self):
         memory = self.client.app.state.memory_system
-        left, right = self.first["memory_id"], self.second["memory_id"]
+        left, right = self.first.memory_id, self.second.memory_id
         memory._metadata[left]["_engram_contradictions"] = [{
             "conflict_id": f"{left}:{right}", "memory_a_id": min(left, right),
             "memory_b_id": max(left, right), "status": "unresolved",
@@ -138,12 +139,12 @@ class ConsolidationReviewApiTests(unittest.TestCase):
 
     def test_invalid_ids_and_duplicate_ids_are_rejected(self):
         duplicate = self.client.post("/memories/consolidation-reviews", json={
-            "source_memory_ids": [self.first["memory_id"], self.first["memory_id"]],
+            "source_memory_ids": [self.first.memory_id, self.first.memory_id],
             "proposed_text": "invalid",
         })
         self.assertEqual(duplicate.status_code, 422)
         missing = self.client.post("/memories/consolidation-reviews", json={
-            "source_memory_ids": [self.first["memory_id"], 99999],
+            "source_memory_ids": [self.first.memory_id, 99999],
             "proposed_text": "missing source",
         })
         self.assertEqual(missing.status_code, 404)
