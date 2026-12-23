@@ -737,6 +737,7 @@ class MemoryApiTests(unittest.TestCase):
         response = self.client.post("/memories/consolidate", json={
             "source_memory_ids": [first["memory_id"], second["memory_id"]],
             "text": "Account tier: gold",
+            "required_facts": ["Account tier: gold", "Renewal date: 2027-03-15"],
         })
         self.assertEqual(response.status_code, 400, response.text)
         self.assertIn("quality gate rejected", response.json()["detail"])
