@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace as dataclass_replace
 from typing import Any, Protocol
 from pathlib import Path
+from .consolidation_evaluation import evaluate_consolidation
 
 from .consolidation_discovery import (
     ConsolidationCandidate,
@@ -387,6 +388,16 @@ class ConsolidationJobWorker:
                         text = proposal.get("text")
                         if not isinstance(text, str) or not text.strip():
                             raise ConsolidationJobError("builder result must include non-empty text")
+                        evaluation = evaluate_consolidation(
+                            sources,
+                            {"text": text, "metadata": proposal.get("metadata"),
+                             "tags": proposal.get("tags")},
+                        )
+                        if not evaluation.passed:
+                            raise ConsolidationJobError(
+                                "consolidation quality gate rejected: " +
+                                ",".join(evaluation.failed_checks)
+                            )
                         key_material = ",".join(map(str, candidate.source_memory_ids))
                         idempotency_key = "consolidation-job:" + hashlib.sha256(
                             key_material.encode("utf-8")
