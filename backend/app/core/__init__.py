@@ -1,6 +1,7 @@
 """Core ENGRAM memory engines."""
 
 from .association import AssociationEngine, AssociationError
+from .consolidation_jobs import (ConsolidationJobAlreadyRunning, ConsolidationJobConfig, ConsolidationJobError, ConsolidationJobRun, ConsolidationJobWorker)
 from .consolidation_discovery import (ConsolidationCandidate, ConsolidationDiscoveryConfig, ConsolidationDiscoveryError, SimilarityEvidence, SimilarityProvider, discover_consolidation_candidates)
 from .confidence import ConfidenceError, ConfidencePolicy, MemoryConfidence, evaluate_confidence
 from .contradictions import ContradictionAssessment, ContradictionComparator
@@ -19,6 +20,7 @@ from .transfer import (ImportResult, MemoryTransferError, export_memory_data,
 
 __all__ = [
     "AssociationEngine", "AssociationError",
+    "ConsolidationJobAlreadyRunning", "ConsolidationJobConfig", "ConsolidationJobError", "ConsolidationJobRun", "ConsolidationJobWorker",
     "ConsolidationCandidate", "ConsolidationDiscoveryConfig", "ConsolidationDiscoveryError", "SimilarityEvidence", "SimilarityProvider", "discover_consolidation_candidates",
     "ConfidenceError", "ConfidencePolicy", "MemoryConfidence", "evaluate_confidence",
     "ContradictionAssessment", "ContradictionComparator",
