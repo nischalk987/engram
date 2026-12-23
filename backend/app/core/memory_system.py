@@ -269,8 +269,9 @@ class MemorySystem:
 
     @staticmethod
     def _review_source_fingerprint(snapshots: Sequence[Mapping[str, Any]]) -> str:
-        return json.dumps(list(snapshots), sort_keys=True, ensure_ascii=False,
-                          separators=(",", ":"), allow_nan=False)
+        payload = json.dumps(list(snapshots), sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def create_consolidation_review(
         self, source_memory_ids: Sequence[int], proposed_text: str, *,
