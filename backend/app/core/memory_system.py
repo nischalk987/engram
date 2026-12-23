@@ -260,8 +260,10 @@ class MemorySystem:
             snapshots.append({
                 "memory_id": mid, "text": item.text, "created_at": item.created_at,
                 "importance": item.importance, "tags": list(item.tags),
+                "confidence": metadata.get("_engram_confidence"),
+                "provenance": metadata.get("_engram_consolidation"),
                 "metadata": {key: value for key, value in metadata.items()
-                             if key not in {"_engram_lifecycle", "_engram_consolidation"}},
+                             if key not in {"_engram_lifecycle", "_engram_consolidation", "_engram_confidence"}},
             })
         return snapshots
 
@@ -321,7 +323,8 @@ class MemorySystem:
             fingerprint = self._review_source_fingerprint(sources)
             now = float(self._clock())
             review_id = hashlib.sha256(
-                (",".join(map(str, ids)) + fingerprint + now.hex()).encode("utf-8")
+                (",".join(map(str, ids)) + fingerprint + now.hex()
+                 + str(len(self._review_ledger))).encode("utf-8")
             ).hexdigest()
             record = {
                 "review_id": review_id, "status": "pending", "source_memory_ids": ids,
