@@ -71,7 +71,12 @@ def fact_preservation(
             raise ValueError("each required fact must be non-empty text")
         facts.append(fact.strip())
     normalized = consolidated_text.casefold()
-    missing = tuple(fact for fact in facts if fact.casefold() not in normalized)
+    normalized_compact = " ".join(_TOKEN.findall(normalized))
+    missing = tuple(
+        fact for fact in facts
+        if fact.casefold() not in normalized
+        and " ".join(_TOKEN.findall(fact.casefold())) not in normalized_compact
+    )
     preserved = len(facts) - len(missing)
     return FactPreservationResult(
         required_facts=len(facts), preserved_facts=preserved,
