@@ -391,7 +391,11 @@ class ConsolidationJobWorker:
                         evaluation = evaluate_consolidation(
                             sources,
                             {"text": text, "metadata": proposal.get("metadata"),
-                             "tags": proposal.get("tags")},
+                             "tags": proposal.get("tags"),
+                             "source_memory_ids": list(candidate.source_memory_ids)},
+                            required_facts=proposal.get("required_facts"),
+                            required_attributes=proposal.get("required_attributes"),
+                            expected_source_ids=candidate.source_memory_ids,
                         )
                         if not evaluation.passed:
                             raise ConsolidationJobError(
