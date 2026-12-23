@@ -369,6 +369,8 @@ def create_app(
                 tags=payload.tags, importance=payload.importance,
                 source_lifecycle=payload.source_lifecycle,
                 idempotency_key=payload.idempotency_key,
+                required_facts=payload.required_facts,
+                required_attributes=payload.required_attributes,
             )
         except MemorySystemError as exc:
             message = str(exc)

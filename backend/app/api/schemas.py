@@ -129,6 +129,15 @@ class ConsolidateMemoriesRequest(BaseModel):
     importance: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False, strict=True)
     source_lifecycle: str = Field(default="retain", pattern="^(retain|archive)$")
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+    required_facts: list[str] | None = Field(default=None, max_length=500)
+    required_attributes: dict[str, Any] | None = None
+
+    @field_validator("required_facts")
+    @classmethod
+    def validate_required_facts(cls, value):
+        if value is not None and any(not isinstance(item, str) or not item.strip() for item in value):
+            raise ValueError("required_facts must contain non-empty strings")
+        return value
 
     @field_validator("source_memory_ids")
     @classmethod

@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace as dataclass_replace
 from typing import Any, Protocol
 from pathlib import Path
+from .consolidation_evaluation import evaluate_consolidation
 
 from .consolidation_discovery import (
     ConsolidationCandidate,
@@ -387,6 +388,24 @@ class ConsolidationJobWorker:
                         text = proposal.get("text")
                         if not isinstance(text, str) or not text.strip():
                             raise ConsolidationJobError("builder result must include non-empty text")
+                        # The memory service performs the final authoritative
+                        # check immediately before its transactional write. This
+                        # preflight gives the worker an early rejection and shares
+                        # exactly the same source/fact contract.
+                        evaluation = evaluate_consolidation(
+                            sources,
+                            {"text": text, "metadata": {"_engram_consolidation": {
+                                "source_memory_ids": list(candidate.source_memory_ids)}},
+                             "tags": proposal.get("tags")},
+                            required_facts=proposal.get("required_facts"),
+                            required_attributes=proposal.get("required_attributes"),
+                            expected_source_ids=candidate.source_memory_ids,
+                        )
+                        if not evaluation.passed:
+                            raise ConsolidationJobError(
+                                "consolidation quality gate rejected: " +
+                                ",".join(evaluation.failed_checks)
+                            )
                         key_material = ",".join(map(str, candidate.source_memory_ids))
                         idempotency_key = "consolidation-job:" + hashlib.sha256(
                             key_material.encode("utf-8")
@@ -400,6 +419,8 @@ class ConsolidationJobWorker:
                             importance=proposal.get("importance"),
                             source_lifecycle=proposal.get("source_lifecycle", "retain"),
                             idempotency_key=idempotency_key,
+                            required_facts=proposal.get("required_facts"),
+                            required_attributes=proposal.get("required_attributes"),
                         )
                         if not replayed:
                             created += 1

@@ -6,6 +6,7 @@ from .consolidation_discovery import (ConsolidationCandidate, ConsolidationDisco
 from .confidence import ConfidenceError, ConfidencePolicy, MemoryConfidence, evaluate_confidence
 from .contradictions import ContradictionAssessment, ContradictionComparator
 from .consolidation import (ConsolidationEngine, ConsolidationError, ConsolidationPolicy, ConsolidationPolicyInterface, ConsolidationResult, Scheduler)
+from .consolidation_evaluation import (ConsolidationQualityResult, FactPreservationResult, evaluate_consolidation, evaluate_dataset, evaluate_stored_consolidation, fact_preservation)
 from .encoding import EncodingError, encode_text, normalize_text
 from .embedding import (EmbeddingProvider, EmbeddingProviderError, HashEmbeddingProvider,
                         SentenceTransformerEmbeddingProvider, create_embedding_provider)
@@ -26,6 +27,7 @@ __all__ = [
     "ConfidenceError", "ConfidencePolicy", "MemoryConfidence", "evaluate_confidence",
     "ContradictionAssessment", "ContradictionComparator",
     "ConsolidationEngine", "ConsolidationError", "ConsolidationPolicy", "ConsolidationPolicyInterface", "ConsolidationResult", "Scheduler",
+    "ConsolidationQualityResult", "FactPreservationResult", "evaluate_consolidation", "evaluate_dataset", "evaluate_stored_consolidation", "fact_preservation",
     "EncodingError", "EmbeddingProvider", "EmbeddingProviderError", "HashEmbeddingProvider",
     "SentenceTransformerEmbeddingProvider", "create_embedding_provider",
     "EvaluationEngine", "EvaluationError", "EvaluationResult",

@@ -730,6 +730,33 @@ class MemoryApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 401)
 
 
+
+    def test_manual_consolidation_api_rejects_lost_required_fact(self):
+        first = self.client.post("/memories", json={"text": "Account tier: gold"}).json()
+        second = self.client.post("/memories", json={"text": "Renewal date: 2027-03-15"}).json()
+        response = self.client.post("/memories/consolidate", json={
+            "source_memory_ids": [first["memory_id"], second["memory_id"]],
+            "text": "Account tier: gold",
+            "required_facts": ["Account tier: gold", "Renewal date: 2027-03-15"],
+        })
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("quality gate rejected", response.json()["detail"])
+        self.assertEqual(self.client.get("/memories").json()["total"], 2)
+
+    def test_manual_consolidation_api_accepts_explicit_fact_contract(self):
+        first = self.client.post("/memories", json={"text": "Customer plan record"}).json()
+        second = self.client.post("/memories", json={"text": "Customer support record"}).json()
+        response = self.client.post("/memories/consolidate", json={
+            "source_memory_ids": [first["memory_id"], second["memory_id"]],
+            "text": "Plan: enterprise. Support: 24x7.",
+            "required_facts": ["Plan: enterprise", "Support: 24x7"],
+        })
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(
+            response.json()["memory"]["metadata"]["_engram_quality_evaluation"]["fact_preservation_rate"],
+            1.0,
+        )
+
     def test_consolidation_operations_routes_are_authenticated_and_report_unconfigured(self):
         response = self.client.get("/consolidation/operations/metrics")
         self.assertEqual(response.status_code, 200)
