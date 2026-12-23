@@ -171,8 +171,19 @@ def evaluate_consolidation(
     provided_ids = provenance.get("source_memory_ids", []) if isinstance(provenance, Mapping) else []
     if not provided_ids:
         provided_ids = proposal.get("source_memory_ids", [])
-    provenance_complete = sorted(provided_ids) == expected if isinstance(provided_ids, (list, tuple)) else False
-    traceability = len(set(provided_ids).intersection(expected)) / len(expected) if isinstance(provided_ids, (list, tuple)) else 0.0
+    if not provided_ids and expected_source_ids is None:
+        # For pre-write evaluation, source snapshots define the expected
+        # provenance contract; stored-result evaluation passes expected IDs.
+        provided_ids = expected
+    valid_ids = (
+        isinstance(provided_ids, (list, tuple))
+        and all(isinstance(item, int) and not isinstance(item, bool) for item in provided_ids)
+    )
+    provenance_complete = valid_ids and sorted(provided_ids) == expected
+    traceability = (
+        len(set(provided_ids).intersection(expected)) / len(expected)
+        if valid_ids else 0.0
+    )
 
     pre_recall = _recall(pre_retrieval_hits, pre_retrieval_total, "pre")
     post_recall = _recall(post_retrieval_hits, post_retrieval_total, "post")
