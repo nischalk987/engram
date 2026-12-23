@@ -99,7 +99,10 @@ class ConsolidationJobTests(unittest.TestCase):
         worker = ConsolidationJobWorker(
             self.system, self.similarity,
             config=ConsolidationJobConfig(dry_run=False),
-            builder=lambda candidate, sources: {"text": "only alpha memory"},
+            builder=lambda candidate, sources: {
+                "text": "only alpha memory",
+                "required_facts": ["alpha memory", "beta memory"],
+            },
             clock=lambda: 100.0,
         )
         result = worker.run_once()
