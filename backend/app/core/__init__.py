@@ -1,7 +1,7 @@
 """Core ENGRAM memory engines."""
 
 from .association import AssociationEngine, AssociationError
-from .consolidation_discovery import (ConsolidationCandidate, ConsolidationDiscoveryConfig, ConsolidationDiscoveryError, SimilarityEvidence, SimilarityProvider, discover_consolidation_candidates)
+from .consolidation_jobs import (ConsolidationJobAlreadyRunning, ConsolidationJobConfig, ConsolidationJobError, ConsolidationJobRun, ConsolidationJobWorker)\nfrom .consolidation_discovery import (ConsolidationCandidate, ConsolidationDiscoveryConfig, ConsolidationDiscoveryError, SimilarityEvidence, SimilarityProvider, discover_consolidation_candidates)
 from .confidence import ConfidenceError, ConfidencePolicy, MemoryConfidence, evaluate_confidence
 from .contradictions import ContradictionAssessment, ContradictionComparator
 from .consolidation import (ConsolidationEngine, ConsolidationError, ConsolidationPolicy, ConsolidationPolicyInterface, ConsolidationResult, Scheduler)
@@ -19,7 +19,7 @@ from .transfer import (ImportResult, MemoryTransferError, export_memory_data,
 
 __all__ = [
     "AssociationEngine", "AssociationError",
-    "ConsolidationCandidate", "ConsolidationDiscoveryConfig", "ConsolidationDiscoveryError", "SimilarityEvidence", "SimilarityProvider", "discover_consolidation_candidates",
+    "ConsolidationJobAlreadyRunning", "ConsolidationJobConfig", "ConsolidationJobError", "ConsolidationJobRun", "ConsolidationJobWorker",\n    "ConsolidationCandidate", "ConsolidationDiscoveryConfig", "ConsolidationDiscoveryError", "SimilarityEvidence", "SimilarityProvider", "discover_consolidation_candidates",
     "ConfidenceError", "ConfidencePolicy", "MemoryConfidence", "evaluate_confidence",
     "ContradictionAssessment", "ContradictionComparator",
     "ConsolidationEngine", "ConsolidationError", "ConsolidationPolicy", "ConsolidationPolicyInterface", "ConsolidationResult", "Scheduler",
